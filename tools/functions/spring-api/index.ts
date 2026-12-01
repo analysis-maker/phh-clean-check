@@ -12,13 +12,15 @@
 // and spring-api. /spring-review shows only the items a spring clean was ticked against, so an older submission isn't
 // counted against items it never had. A draft started before v2 went live (V2_FROM) keeps the 31-item list until it is sent.
 // 25 Nov 2026: properties being onboarded (no HomHero cleans yet) can be booked from qa_spring_props (HomHero area id + name).
+// 1 Dec 2026: after photos are named spots (Bella: windows, sills, fan tops, behind/under furniture, walls, skirting, drains, outside cobwebs...),
+// SPRING_PHOTO_SPOTS in checklist.ts. Each needs a photo or N/A (qa_extras.photo_na), plus up to 4 optional extra photos.
 // Routes (all POST, JSON):
 //   housekeeper {code}:        /spring-today -> {ok, springCleans[]}   today or tomorrow, once blocked (test rows straight away)
 //   housekeeper {code, id}:    /spring-open, /spring-upload-url {kind,n}, /spring-save-photo {kind,n,path,stampedAt}, /spring-submit {checklist, note}
 //   staff (not maintenance) or office code: /spring-properties, /spring-create, /spring-list, /spring-cancel, /spring-review, /spring-decide, /spring-mark-blocked
 //   n8n (x-sync-key):          /spring-pending, /spring-update
 import { createClient } from "jsr:@supabase/supabase-js@2";
-import { SPRING_CHECKLIST_RAW, V1_IDS, V2_FROM } from "./checklist.ts";
+import { SPRING_CHECKLIST_RAW, V1_IDS, V2_FROM, PHOTOS_FROM, SPRING_PHOTO_SPOTS, SPRING_EXTRA_PHOTOS } from "./checklist.ts";
 
 const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 const ORIGINS = [Deno.env.get("ALLOWED_ORIGIN") ?? "https://analysis-maker.github.io", "https://analysis-maker.github.io", "https://professionalholidayhomes.com.au", "https://www.professionalholidayhomes.com.au"];
@@ -54,6 +56,11 @@ const sectionsFor = (saved: Record<string, string> | null) => {
   if (!keys.length) return SPRING_CHECKLIST;
   return SPRING_CHECKLIST.map((s) => ({ ...s, items: s.items.filter((it) => it.id in saved!) })).filter((s) => s.items.length);
 };
+// Named after-photo spots (since 1 Dec). Legacy = a draft that already had after photos before PHOTOS_FROM: keeps "at least one after photo".
+const PHOTO_SPOTS = SPRING_PHOTO_SPOTS.map(([id, label], i) => ({ n: i + 1, id, label }));
+const spotsFor = (ex: any) => (ex && ex.created_at && new Date(ex.created_at) < new Date(PHOTOS_FROM) && ((ex.photos ?? []) as any[]).some((p) => p.kind === "after" && !p.spot)) ? [] : PHOTO_SPOTS;
+const maxAfter = (ex: any) => (spotsFor(ex).length ? PHOTO_SPOTS.length + SPRING_EXTRA_PHOTOS : 12);
+const labelOf = (spots: { n: number; label: string }[], kind: string, n: number) => kind === "after" ? (spots.find((x) => x.n === n)?.label ?? (spots.length ? "Extra photo" : null)) : null;
 // Housekeepers see a spring clean once it is marked blocked in HomHero (or done). Test bookings (test housekeepers) show straight away.
 const springVisible = (s: any) => s && (s.status === "blocked" || s.status === "done" || (s.test && s.status === "requested"));
 
@@ -105,7 +112,7 @@ Deno.serve(async (req) => {
     const byName = who.team_of ? memberLabel(String(who.member_name ?? who.cleaner_name), String(sc.cleaner_name ?? "")) : String(who.cleaner_name);
     const info = () => ({
       id: sc.id, property: sc.property_name, from: sc.date_from, to: sc.date_to, notes: sc.notes ?? null, open: openNow,
-      checklist: listFor(ex), extra: ex ? { id: ex.id, status: ex.status, note: ex.note, officeNote: ex.office_note, checklist: ex.checklist ?? {}, submittedAt: ex.submitted_at } : null,
+      checklist: listFor(ex), photoSpots: spotsFor(ex), extraPhotos: spotsFor(ex).length ? SPRING_EXTRA_PHOTOS : 0, extra: ex ? { id: ex.id, status: ex.status, note: ex.note, officeNote: ex.office_note, checklist: ex.checklist ?? {}, submittedAt: ex.submitted_at } : null,
     });
     if (route === "spring-open") {
       if (ex && ex.status === "draft") {
@@ -128,7 +135,7 @@ Deno.serve(async (req) => {
     }
     const kind = body.kind === "before" || body.kind === "after" ? body.kind : null;
     const n = Number(body.n);
-    const photoOk = !!kind && Number.isInteger(n) && n >= 1 && n <= 12;
+    const photoOk = !!kind && Number.isInteger(n) && n >= 1 && n <= (kind === "after" ? maxAfter(ex) : 12);
     if (route === "spring-upload-url") {
       if (!photoOk) return fail("Unknown photo.");
       const path = `extras/${ex.id}/${kind}-${n}-${Date.now()}.jpg`;
@@ -144,7 +151,8 @@ Deno.serve(async (req) => {
       if (!(files ?? []).some((f: any) => `extras/${ex.id}/${f.name}` === path)) return fail("A photo did not upload. Retake it.");
       const clip = (v: unknown) => String(v ?? "").trim().slice(0, 40) || null;
       const photos = ((ex.photos ?? []) as any[]).filter((p) => !(p.kind === kind && p.n === n));
-      photos.push({ kind, n, path, stampedAt: clip(body.stampedAt), takenAt: clip(body.takenAt) });
+      const spots = spotsFor(ex);
+      photos.push({ kind, n, path, stampedAt: clip(body.stampedAt), takenAt: clip(body.takenAt), ...(kind === "after" && spots.length ? { spot: spots.find((x) => x.n === n)?.id ?? "extra", label: labelOf(spots, kind, n) } : {}) });
       photos.sort((x, y) => (x.kind === y.kind ? x.n - y.n : x.kind === "before" ? -1 : 1));
       const { error } = await sb.from("qa_extras").update({ photos }).eq("id", ex.id);
       if (error) return fail("Could not save the photo. Try again.", 500);
@@ -153,15 +161,19 @@ Deno.serve(async (req) => {
     // spring-submit
     const ph = (ex.photos ?? []) as any[];
     if (!ph.some((p) => p.kind === "before")) return fail("Take at least one before photo.");
-    if (!ph.some((p) => p.kind === "after")) return fail("Take at least one after photo.");
     const ticks = body.checklist && typeof body.checklist === "object" ? body.checklist : {};
+    const spots = spotsFor(ex);
+    if (!spots.length && !ph.some((p) => p.kind === "after")) return fail("Take at least one after photo.");
+    const spotLeft = spots.filter((x) => ticks[x.id] !== "na" && !ph.some((p) => p.kind === "after" && p.n === x.n));
+    if (spotLeft.length) return fail("Still to do: after photo" + (spotLeft.length > 1 ? "s" : "") + " of " + spotLeft.map((x) => x.label.toLowerCase()).join(", ") + " (or N/A).");
     const items = listFor(ex).flatMap((s) => s.items);
     const list: Record<string, string> = {};
     for (const it of items) { const v = ticks[it.id]; if (v === "done" || v === "na") list[it.id] = v; }
+    const spotNa = spots.filter((x) => ticks[x.id] === "na").map((x) => x.id);
     const left = items.filter((it) => !list[it.id]).length;
     if (left) return fail(left + " checklist item" + (left > 1 ? "s" : "") + " still to tick (or mark N/A).");
     const note = String(body.note ?? "").trim().slice(0, 1000);
-    const { error } = await sb.from("qa_extras").update({ status: "submitted", note: note || "Spring clean checklist done.", checklist: list, cleaner_name: byName, submitted_at: new Date().toISOString() }).eq("id", ex.id).eq("status", "draft");
+    const { error } = await sb.from("qa_extras").update({ status: "submitted", note: note || "Spring clean checklist done.", checklist: list, photo_na: spotNa.length ? spotNa : null, cleaner_name: byName, submitted_at: new Date().toISOString() }).eq("id", ex.id).eq("status", "draft");
     if (error) return fail("Could not send. Try again.", 500);
     return json({ ok: true });
   }
@@ -322,7 +334,8 @@ Deno.serve(async (req) => {
       const urlOf = new Map((signed ?? []).map((x: any) => [x.path, x.signedUrl]));
       return json({ ok: true, extra: { id: ex.id, status: ex.status, cleaner: ex.cleaner_name, note: ex.note, submittedAt: ex.submitted_at, decidedBy: ex.decided_by, officeNote: ex.office_note,
         checklist: ex.checklist ?? {}, sections: sectionsFor(ex.checklist ?? null),
-        photos: photos.map((x) => ({ kind: x.kind, n: x.n, stampedAt: x.stampedAt ?? null, url: urlOf.get(x.path) ?? null })) } });
+        photoNa: ((ex.photo_na ?? []) as string[]).map((id) => PHOTO_SPOTS.find((x) => x.id === id)?.label ?? id),
+        photos: photos.map((x) => ({ kind: x.kind, n: x.n, label: x.label ?? null, stampedAt: x.stampedAt ?? null, url: urlOf.get(x.path) ?? null })) } });
     }
     // spring-decide
     const decision = body.decision === "approved" || body.decision === "declined" ? body.decision : null;

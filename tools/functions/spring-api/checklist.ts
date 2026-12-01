@@ -40,3 +40,22 @@ export const V1_IDS = new Set(["sc_skirting", "sc_grout", "sc_walls", "sc_blinds
   "sc_furniture", "sc_couch", "sc_cushions", "sc_tv", "sc_fireplace", "sc_empty", "sc_cupboards", "sc_stove", "sc_behind", "sc_fridge",
   "sc_beds", "sc_wardrobes", "sc_bedfurn", "sc_protectors", "sc_shower", "sc_screens", "sc_curtains", "sc_corners", "sc_vanity",
   "sc_decks", "sc_outdoor", "sc_bbq", "sc_hose"]);
+
+// After photos of set spots (Bella, 1 Dec 2026: "particular photos relating to spring clean ... rather than general overview of areas").
+// Each spot needs an after photo or N/A (e.g. no ceiling fans). Photo n = position here; n above the list = optional extra photos.
+// Ids are kept forever. A draft that already had after photos before PHOTOS_FROM keeps the old "at least one after photo".
+export const PHOTOS_FROM = "2026-12-01T03:30:00Z";
+export const SPRING_PHOTO_SPOTS: [string, string][] = [
+  ["ph_windows", "Windows, inside glass"],
+  ["ph_sills", "Inside window sills and tracks"],
+  ["ph_fan", "Top of a ceiling fan blade"],
+  ["ph_behind", "Behind furniture that was moved"],
+  ["ph_under", "Under a bed or couch"],
+  ["ph_walls", "Walls, marks and cobwebs gone"],
+  ["ph_skirting", "Skirting boards"],
+  ["ph_drain", "Inside a shower or sink drain"],
+  ["ph_outside", "Outside, cobwebs removed from eaves and lights"],
+  ["ph_oven", "Inside the oven"],
+  ["ph_shower", "Shower screen and grout"],
+];
+export const SPRING_EXTRA_PHOTOS = 4;

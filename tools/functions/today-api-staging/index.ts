@@ -1,10 +1,11 @@
 // PHH Clean Check - today-api-staging (2 Dec 2026, Ian: "build it"). STAGING ONLY.
-// Backs staging/today.html: the daily Top 5 for the housekeeping manager (Ian, manager code) and Bella (office code).
+// Backs the "Today" tab (staging/today.js in office.html and manager.html): the daily tasks for the housekeeping manager (Ian, manager code) and Bella (office code).
 // Scope (Ian, 2 Dec): yesterday's problems, plus today's cleans with no housekeeper where guests arrive today.
 // Who: codes in qa_app_config.manager_codes, admin office codes, and office codes listed in qa_app_config.today_staff.
 // NOTHING here sends a message, closes a Needs attention card, changes HomHero or acts on its own. /act only logs
 // (qa_today_log) so Skip and Snooze work and later ranking can learn from it. No guest names, codes or addresses returned.
-//   POST /list {code}  -> {ok, name, role, today, yesterday, now, toThreePm, freshness, summary, items[<=5], also, stuck}
+//   POST /list {code}  -> {ok, name, role, today, yesterday, now, toThreePm, freshness, summary, tasks[5], also, stuck}
+// v2 (2 Dec, Ian): five daily tasks (one per kind of work, similar items grouped), shown as the first tab in the office.
 //   POST /act  {code, key, pattern, type, rank, score, action: opened|skipped|snoozed|reason|undo, reason?, next?} -> {ok}
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
@@ -44,7 +45,6 @@ async function who(code: unknown): Promise<{ name: string; role: "manager" | "of
 // Guest-facing words in a housekeeper note (damage, smell, pests, safety).
 const NOTE_RISK = /\b(damage|damaged|broken|smell|smelly|odou?r|pest|cockroach|roach|rat|mice|mouse|ant|ants|mould|mold|leak|leaking|unsafe|safety|hazard|flood|blocked)\b/i;
 const TYPE_BASE = [0, 5000, 4000, 3000, 2000, 1000];
-const LABEL = ["", "NOT STARTED", "NEEDS ATTENTION", "AI UNDER 3", "MISSING PHOTOS", "NO CHECK SENT"];
 
 async function build(me: { name: string; role: string }) {
   const now = Date.now(), T = sydDate(now), Y = addDays(T, -1), TM = addDays(T, 1), hm = sydHM(now);
@@ -84,6 +84,7 @@ async function build(me: { name: string; role: string }) {
   const decided = new Set((await inList("qa_property_absent", "property_id, slot", "property_id", propIds)).map((r: any) => r.property_id + "|" + r.slot));
 
   // Needs attention cards on yesterday's cleans (same rules as attn-api).
+  type Btn = { label: string; href: string; screen: string };
   type Cand = { key: string; res?: string; pattern: string; type: number; pts: number; property: string; why: string; chips: string[]; arrival: boolean; since: number; buttons: { label: string; href: string; screen: string }[]; noSkip?: boolean; resList?: string[] };
   const attn = new Map<string, { keys: string[]; kinds: string[]; c: any; s: any; a: any; note?: string; at: number }>();
   const addCard = (c: any, s: any, key: string, kind: string, at: number) => { const r = String(c.res); const x = attn.get(r) ?? { keys: [], kinds: [], c, s, a: null, at }; x.keys.push(key); x.kinds.push(kind); attn.set(r, x); return x; };
@@ -137,7 +138,7 @@ async function build(me: { name: string; role: string }) {
     const keysFlag = flags.some((f) => /keys/.test(String(f.slot ?? "")) && f.severity !== "minor");
     const highFlag = flags.some((f) => f.severity === "high");
     const noteRisk = !!x.note && NOTE_RISK.test(x.note);
-    const sc = x.a ? Number(x.a.score) : null;
+    const sc = x.a && x.a.score !== null ? Number(x.a.score) : null;
     const guestFacing = keysFlag || highFlag || noteRisk || (sc !== null && sc <= 2.5);
     const parts: string[] = [];
     if (keysFlag) parts.push("Keys photo flagged on yesterday's clean.");
@@ -190,39 +191,50 @@ async function build(me: { name: string; role: string }) {
       buttons: [{ label: "Open their cleans", href: `${base}?date=${Yd}&tab=cleans&who=${encodeURIComponent(x.name)}`, screen: "cleans" }], resList: x.res });
   }
 
-  // Skip / snooze state from today's log for this person.
+  // v2 (2 Dec, Ian): five daily tasks, one per kind of work, similar items grouped into one task. Always all five,
+  // ranked by their most urgent item; a task with nothing in it shows as clear at the bottom.
   const { data: log } = await sb.from("qa_today_log").select("item_key, action, at").eq("day", T).eq("who", me.name).order("at");
   const state = new Map<string, { action: string; at: number }>();
   for (const l of log ?? []) { if (l.action === "skipped" || l.action === "snoozed") state.set(l.item_key, { action: l.action, at: Date.parse(l.at) }); if (l.action === "undo") state.delete(l.item_key); }
-  const hidden = (k: string) => { const s = state.get(k); return !!s && (s.action === "skipped" || now - s.at < 3600000); };
+  const hiddenState = (k: string) => { const s = state.get(k); return !s ? null : s.action === "skipped" ? "skipped" : now - s.at < 3600000 ? "snoozed" : null; };
 
   const scored = cands.map((c) => ({ ...c, score: TYPE_BASE[c.type] + Math.min(999, c.pts) }))
     .sort((a, b) => b.score - a.score || Number(b.arrival) - Number(a.arrival) || a.since - b.since || String(a.key).localeCompare(String(b.key)));
-  const visible = scored.filter((c) => !hidden(c.key));
-  const top: any[] = [];
-  for (const c of visible) {
-    if (top.length >= 5) break;
-    if (c.type === 5) { const shownRes = new Set(top.map((t) => t.res).filter(Boolean)); if ((c.resList ?? []).every((r) => shownRes.has(r))) continue; }
-    top.push(c);
-  }
-  const sixth = visible.find((c) => !top.includes(c));
-  let also: any = null;
-  if (sixth && sixth.arrival) also = { text: `Also: ${sixth.property}. ${sixth.why}`, href: sixth.buttons[0].href };
-  else { const n = mC.filter(unassigned).length; if (n) also = { text: `Tomorrow has ${n} clean${n === 1 ? "" : "s"} with no housekeeper.`, href: me.role === "manager" ? "manager.html#resourcing" : `${base}?date=${TM}&tab=cleans` }; }
+  // A housekeeper (type 5) only counts for cleans not already listed in another task.
+  const listedRes = new Set(scored.filter((c) => c.type < 5 && c.res).map((c) => c.res as string));
+  const items = scored.filter((c) => c.type < 5 || (c.resList ?? []).some((r) => !listedRes.has(r)));
+  const TASKS: Record<number, { title: string; todo: string; button: Btn }> = {
+    1: { title: "Get unfinished cleans done", todo: "Yesterday's cleans with no clean check and no HomHero tick, and today's cleans with no housekeeper where guests arrive today. Find out what happened and get each one covered.", button: { label: "Open yesterday's cleans", href: `${base}?date=${Y}&tab=cleans`, screen: "cleans" } },
+    2: { title: "Clear Needs attention", todo: "Open cards from yesterday's cleans. Work them in Needs attention (Do this for me can sort them first). Guests arriving today go first.", button: { label: "Open Needs attention", href: base + "?tab=attention", screen: "attention" } },
+    3: { title: "Review low AI scores", todo: "Yesterday's clean checks the AI scored under 3 that nobody has looked at. Open the photos and mark AI was right or AI was wrong.", button: { label: "Open yesterday's cleans", href: `${base}?date=${Y}&tab=cleans`, screen: "cleans" } },
+    4: { title: "Sort missing photos", todo: "Photos from yesterday's clean checks that never arrived, and \"not at this property\" items waiting for your decision.", button: { label: "Open yesterday's cleans", href: `${base}?date=${Y}&tab=cleans`, screen: "cleans" } },
+    5: { title: "Follow up clean checks not sent", todo: "Housekeepers on Clean Check with cleans yesterday and no clean check. Follow up through Housekeepers or Cleans.", button: { label: "Open Housekeepers", href: base + "?tab=hk", screen: "hk" } },
+  };
+  const LBL5 = ["", "NOT DONE", "NEEDS ATTENTION", "AI UNDER 3", "MISSING PHOTOS", "NO CHECK SENT"];
+  const tasks = [1, 2, 3, 4, 5].map((t) => {
+    const its = items.filter((c) => c.type === t);
+    const key = "t" + t + ":all", hs = hiddenState(key), arrival = its.some((c) => c.arrival);
+    return { key, type: t, label: LBL5[t], title: TASKS[t].title, todo: TASKS[t].todo, button: TASKS[t].button, pattern: "task" + t,
+      count: its.length, arrival, score: its.length ? its[0].score : 0, hidden: hs, noSkip: arrival && hm >= 13 * 60,
+      items: its.slice(0, 8).map((c) => ({ key: c.key, pattern: c.pattern, property: c.property, why: c.why, chips: c.chips, arrival: c.arrival, button: c.buttons[0] })),
+      more: Math.max(0, its.length - 8) };
+  }).sort((a, b) => Number(!!a.hidden) - Number(!!b.hidden) || Number(b.count > 0) - Number(a.count > 0) || b.score - a.score || a.type - b.type)
+    .map((t, i) => ({ ...t, rank: i + 1 }));
+
+  let also: { text: string; href: string } | null = null;
+  { const n = mC.filter(unassigned).length; if (n) also = { text: `Tomorrow has ${n} clean${n === 1 ? "" : "s"} with no housekeeper.`, href: me.role === "manager" ? "manager.html#resourcing" : `${base}?date=${TM}&tab=cleans` }; }
   if (!also) { const { count } = await sb.from("qa_attn_done").select("key", { count: "exact", head: true }).like("note", "Auto:%").gte("handled_at", new Date(now - 86400000).toISOString()); if ((count ?? 0) >= 20) also = { text: `Do this for me closed ${count} cards yesterday. Quick look at Show handled?`, href: base + "?tab=attention" }; }
 
-  // Log "shown" once per item per day per person (rank and score at first showing).
   const shownBefore = new Set((log ?? []).filter((l: any) => l.action === "shown").map((l: any) => l.item_key));
-  const newShown = top.map((c, i) => ({ c, i })).filter(({ c }) => !shownBefore.has(c.key));
-  if (newShown.length) await sb.from("qa_today_log").insert(newShown.map(({ c, i }) => ({ day: T, who: me.name, role: me.role, item_key: c.key, pattern: c.pattern, type: c.type, rank: i + 1, score: c.score, action: "shown" })));
+  const newShown = tasks.filter((t) => t.count && !t.hidden && !shownBefore.has(t.key));
+  if (newShown.length) await sb.from("qa_today_log").insert(newShown.map((t) => ({ day: T, who: me.name, role: me.role, item_key: t.key, pattern: t.pattern, type: t.type, rank: t.rank, score: t.score, action: "shown" })));
 
   const yChecked = yC.filter((c) => subOf.has(String(c.res))).length;
   return { ok: true, name: me.name, role: me.role, today: T, yesterday: Y, now: new Date(now).toISOString(), toThreePm: toThree,
     freshness: { lastSync: lastSync ? new Date(lastSync).toISOString() : null, stale },
-    summary: { yesterdayCleans: yC.length, yesterdayChecked: yChecked, candidates: cands.length, hidden: scored.length - visible.length },
+    summary: { yesterdayCleans: yC.length, yesterdayChecked: yChecked },
     stuck: yC.filter((c) => onPhone.has(String(c.res))).length,
-    items: top.map((c, i) => ({ rank: i + 1, key: c.key, pattern: c.pattern, type: c.type, label: LABEL[c.type], score: c.score, property: c.property, why: c.why, chips: c.chips, arrival: c.arrival, buttons: c.buttons, noSkip: !!c.noSkip && hm >= 13 * 60 })),
-    also };
+    tasks, also };
 }
 function hrs(min: number) { const h = Math.floor(min / 60), m = min % 60; return min <= 0 ? "Past" : h ? `${h}h ${m}m` : `${m}m`; }
 

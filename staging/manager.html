@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en-AU"><head><meta charset="utf-8"><meta name="phh-build" content="20261202005040">
+<html lang="en-AU"><head><meta charset="utf-8"><meta name="phh-build" content="20261202005524">
 <script>
 /* 10 Nov 2026: staging only runs on github.io. On the PHH address the WordPress plugin can't reach the staging functions. */
 (function(){ try{ var h = location.hostname; if(/(^|\.)professionalholidayhomes\.com\.au$/.test(h) && location.pathname.indexOf("/checkcleaning-staging") === 0){
@@ -47,7 +47,6 @@ body{background:var(--bg);color:var(--ink);font:400 14px/1.45 var(--font)}
 .bar button{background:transparent;border:1px solid rgba(255,255,255,.7);color:#fff;border-radius:4px;padding:4px 10px;font:inherit;cursor:pointer}
 nav.tabs{background:#fff;border-bottom:1px solid var(--line);display:flex;gap:2px;overflow-x:auto;padding:0 12px;position:sticky;top:46px;z-index:4}
 nav.tabs button{background:none;border:0;border-bottom:3px solid transparent;padding:11px 12px 9px;font:inherit;font-weight:500;color:var(--muted);cursor:pointer;white-space:nowrap}
-nav.tabs a.today{padding:11px 12px 9px;font-weight:700;color:var(--teal-ink);text-decoration:none;white-space:nowrap;border-bottom:3px solid transparent}
 nav.tabs button[aria-selected="true"]{color:var(--teal-ink);border-bottom-color:var(--teal)}
 nav.tabs .n{background:var(--red);color:#fff;border-radius:9px;font-size:11px;padding:0 6px;margin-left:5px}
 main{max-width:1180px;margin:0 auto;padding:16px}
@@ -142,8 +141,8 @@ textarea.draft{width:100%;min-height:300px;font:13.5px/1.5 var(--font);padding:1
   <div class="me" id="me" hidden><span id="mename"></span><span id="updated" class="small"></span><button type="button" id="refresh">Refresh</button><button type="button" id="signout">Sign out</button></div>
 </header>
 <nav class="tabs" id="tabs" role="tablist" hidden>
-  <a class="today" href="today.html">Today</a>
-  <button role="tab" data-t="overview" aria-selected="true">Overview</button>
+  <button role="tab" data-t="today" aria-selected="true">Today</button>
+  <button role="tab" data-t="overview" aria-selected="false">Overview</button>
   <button role="tab" data-t="resourcing" aria-selected="false">Resourcing<span class="n" id="n_res" hidden></span></button>
   <button role="tab" data-t="coach" aria-selected="false">Coaching</button>
   <button role="tab" data-t="plans" aria-selected="false">Improvement plans<span class="n" id="n_plans" hidden></span></button>
@@ -167,8 +166,11 @@ textarea.draft{width:100%;min-height:300px;font:13.5px/1.5 var(--font);padding:1
 </div>
 
 <main id="app" hidden>
+  <!-- ===== Today (2 Dec 2026): five daily tasks, staging/today.js + today-api-staging ===== -->
+  <section data-p="today"></section>
+
   <!-- ===== Overview ===== -->
-  <section data-p="overview">
+  <section data-p="overview" hidden>
     <p id="loading" class="muted">Loading...</p>
     <div id="body" hidden>
       <h2>Today's actions</h2>
@@ -315,6 +317,7 @@ textarea.draft{width:100%;min-height:300px;font:13.5px/1.5 var(--font);padding:1
   <p class="foot">Staging only. Nothing on this page sends a message, changes HomHero or contacts a housekeeper. Data from Clean Check (synced from HomHero and the review sites). Cancelled bookings and TEST bookings excluded.</p>
 </main>
 
+<script src="today.js?v=1202b"></script>
 <script>
 (function(){
   "use strict";
@@ -407,6 +410,7 @@ textarea.draft{width:100%;min-height:300px;font:13.5px/1.5 var(--font);padding:1
   }
   function loadOverview(){ $("loading").hidden = false; $("loading").textContent = "Loading..."; $("loading").className = "muted"; post("summary").then(renderOverview).catch(fail($("loading"))); }
   LOADERS.overview = loadOverview;
+  LOADERS.today = function(){ if(window.PHHToday) window.PHHToday.load(document.querySelector('section[data-p="today"]'), CODE); };
 
   /* ================= 6. Resourcing ================= */
   function sugTable(list){
@@ -726,7 +730,7 @@ textarea.draft{width:100%;min-height:300px;font:13.5px/1.5 var(--font);padding:1
   }
 
   function start(){ $("signin").hidden = true; $("app").hidden = false; $("tabs").hidden = false; $("me").hidden = false; loaded = { overview: true }; loadOverview();
-    var h = (location.hash || "").slice(1); show(LOADERS[h] || h === "role" || h === "gm" ? h : "overview"); }
+    var h = (location.hash || "").slice(1); show(LOADERS[h] || h === "role" || h === "gm" ? h : "today"); }
   $("go").addEventListener("click", function(){
     var v = $("code").value.trim(); if(!v) return; CODE = v; $("go").disabled = true; $("sierr").textContent = "";
     post("login").then(function(){ try{ localStorage.setItem(KEY, CODE); }catch(e){} start(); })

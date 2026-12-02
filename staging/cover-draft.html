@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en-AU"><head><meta charset="utf-8"><meta name="phh-build" content="20261202050000">
+<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><meta name="referrer" content="no-referrer">
+<link rel="icon" type="image/png" sizes="180x180" href="icon-180.png">
+<title>Cover board (layout draft)</title>
+<!-- 2 Dec 2026 weekly review (Ian, Bella): CST ask for cover in Slack without saying where the property is or what it pays.
+     LAYOUT DRAFT ONLY, STAGING. Sample data, not connected to any function. Every button is disabled: nothing is asked, sent or saved.
+     When Ian approves the layout, wire it to the existing Cover tab (office.html) data. -->
+<style>
+:root{--teal:#5bbfb5;--ink:#26323a;--mut:#5d6b73;--line:#e1e5e7;--bg:#f4f5f5;--soft:#e6f5f3;--teal-ink:#23807a;--amb:#8a5a00;--ambs:#fff4d6;--red:#c2412f;--reds:#fbeae7;--font:"Roboto","Helvetica Neue",Arial,sans-serif}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:400 14px/1.45 var(--font)}
+.bar{background:var(--teal);color:#fff;padding:10px 18px;display:flex;gap:12px;align-items:center;font-weight:700}
+.stg{background:#f08a24;font-size:11px;border-radius:3px;padding:2px 6px}
+main{max-width:1080px;margin:0 auto;padding:16px}
+.draft{background:var(--ambs);color:var(--amb);border-radius:6px;padding:8px 12px;font-size:13px;font-weight:500;margin-bottom:12px}
+.filters{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.filters label{font-size:12px;color:var(--mut);display:flex;flex-direction:column;gap:2px}
+.filters select,.filters input{font:inherit;padding:6px 8px;border:1px solid var(--line);border-radius:4px;background:#fff}
+.cols{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+@media(max-width:860px){.cols{grid-template-columns:1fr}}
+.col h2{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);margin:0 0 8px;font-weight:500;display:flex;justify-content:space-between}
+.col h2 span{background:#fff;border:1px solid var(--line);border-radius:10px;padding:0 8px}
+.card{background:#fff;border:1px solid var(--line);border-radius:6px;padding:10px 12px;margin-bottom:10px}
+.card.urgent{border-left:4px solid var(--red)}
+.top{display:flex;justify-content:space-between;gap:8px;font-weight:700}
+.where{color:var(--teal-ink);font-weight:500;font-size:13px}
+.facts{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;font-size:13px;margin:8px 0}
+.facts dt{color:var(--mut)}.facts dd{margin:0}
+.fee{background:var(--soft);border-radius:4px;padding:2px 8px;font-weight:700}
+.chip{display:inline-block;font-size:11px;border-radius:10px;padding:1px 8px;background:var(--reds);color:var(--red);margin-right:4px}
+.chip.a{background:var(--ambs);color:var(--amb)}
+.who{font-size:12px;color:var(--mut);margin:6px 0}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+button{font:inherit;border-radius:4px;padding:5px 12px;border:1px solid var(--teal-ink);background:var(--teal-ink);color:#fff;cursor:not-allowed;opacity:.55}
+button.g{background:#fff;color:var(--teal-ink)}
+.foot{color:#8b979e;font-size:12px;margin-top:14px}
+</style></head><body>
+<header class="bar"><span>Clean Check</span><span class="stg">STAGING</span><span style="font-weight:500">Cover board: layout draft</span></header>
+<main>
+<div class="draft">Layout draft for CST. Sample data only. Buttons are switched off: nothing is asked, sent or saved here.</div>
+<div class="filters">
+  <label>Date<input type="date" value="2026-12-03"></label>
+  <label>Area<select><option>All areas</option><option>North coast</option><option>South coast</option></select></label>
+  <label>Show<select><option>Needs cover</option><option>All</option></select></label>
+  <label>Search<input type="search" placeholder="Property or area"></label>
+</div>
+<div class="cols">
+  <section class="col"><h2>Needs cover <span>2</span></h2>
+    <div class="card urgent"><div class="top"><span>Property A</span><span class="fee">$ fee here</span></div>
+      <div class="where">Area: North coast (suburb shown, never the street address)</div>
+      <dl class="facts"><dt>Clean</dt><dd>Departure, Thu 3 Dec, check-in 3pm</dd><dt>Size</dt><dd>3 bed, 2 bath</dd><dt>Why</dt><dd>Housekeeper unavailable</dd><dt>Note</dt><dd>Note to the housekeeper shows here</dd></dl>
+      <span class="chip">Guests arrive today</span><span class="chip a">No reply yet</span>
+      <div class="who">Suggested first: people who cleaned this house, then this area, lightest day first.</div>
+      <div class="row"><button disabled>Ask suggested</button><button class="g" disabled>Choose who</button></div></div>
+    <div class="card"><div class="top"><span>Property B</span><span class="fee">$ fee here</span></div>
+      <div class="where">Area: South coast</div>
+      <dl class="facts"><dt>Clean</dt><dd>Departure, Fri 4 Dec, check-in 2pm</dd><dt>Size</dt><dd>2 bed, 1 bath</dd></dl>
+      <div class="row"><button disabled>Ask suggested</button><button class="g" disabled>Choose who</button></div></div></section>
+  <section class="col"><h2>Asked <span>1</span></h2>
+    <div class="card"><div class="top"><span>Property C</span><span class="fee">$ fee here</span></div>
+      <div class="where">Area: North coast</div>
+      <dl class="facts"><dt>Clean</dt><dd>Departure, Thu 3 Dec</dd><dt>Asked</dt><dd>4 housekeepers, 40 min ago</dd></dl>
+      <span class="chip a">Nobody replied</span>
+      <div class="row" style="margin-top:8px"><button class="g" disabled>Ask more people</button></div></div></section>
+  <section class="col"><h2>Accepted <span>1</span></h2>
+    <div class="card"><div class="top"><span>Property D</span><span class="fee">$ fee here</span></div>
+      <div class="where">Area: South coast</div>
+      <dl class="facts"><dt>Covered by</dt><dd>Housekeeper 1</dd><dt>Clean</dt><dd>Departure, Thu 3 Dec</dd></dl>
+      <div class="row"><button class="g" disabled>Update the clean in HomHero (office does this)</button></div></div></section>
+  <section class="col"><h2>Done <span>0</span></h2><div class="card" style="color:var(--mut)">Covered cleans move here after the clean check comes in.</div></section>
+</div>
+<p class="foot">Every request card carries the same five facts so CST never has to ask again: area, date and check-in time, size, the fee, and the note. Fees come from the existing Cover form field; this layout only shows where it sits. Existing Cover tab: office.html?tab=cover.</p>
+</main></body></html>

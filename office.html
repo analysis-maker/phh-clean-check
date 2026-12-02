@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en-AU"><head><meta charset="utf-8"><meta name="phh-build" content="20261201014018"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<html lang="en-AU"><head><meta charset="utf-8"><meta name="phh-build" content="20261202010415"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <meta name="referrer" content="no-referrer">
 <link rel="manifest" href="manifest.webmanifest">
@@ -550,6 +550,7 @@ html,body{overflow-x:clip}
   <div class="me" id="me"><span id="mename"></span><a href="maintenance.html?v=1112b" style="color:var(--teal-ink);font-weight:500;text-decoration:none">Maintenance</a><a href="admin.html?v=1124a" id="toAdmin" hidden style="color:var(--teal-ink);font-weight:500;text-decoration:none">Admin<span class="adn" id="adminN" hidden></span></a><button type="button" id="signout">Sign out</button></div>
 </header>
 <nav class="tabs" role="tablist" aria-label="Views">
+  <button class="tab" role="tab" data-tab="today" aria-selected="false" id="tabToday" hidden>Today</button>
   <button class="tab" role="tab" data-tab="cleans" aria-selected="true">Cleans</button>
   <button class="tab" role="tab" data-tab="attention" aria-selected="false">Needs attention<span class="n" id="attnN" hidden></span></button>
   <button class="tab" role="tab" data-tab="hk" aria-selected="false">Housekeepers</button>
@@ -565,9 +566,13 @@ html,body{overflow-x:clip}
   <button class="tab" role="tab" data-tab="sched" aria-selected="false">Schedule</button>
 </nav>
 
+<script src="today.js?v=1202b"></script>
 <main>
   <p class="trial">AI photo review is on trial. Its scores and flags are pointers only: open the photos before acting on one, and tap "AI was right" or "AI was wrong" so we can tune it.</p>
   <div class="pushbox" id="pushbox" hidden></div>
+
+  <!-- Today (2 Dec 2026, Ian): five daily tasks, first tab for Bella and admin codes. today.js + today-api. -->
+  <section id="tdView" hidden></section>
 
   <!-- Needs attention queue (16 Nov 2026, Bella): every open item from the last few days on one screen, one card per clean,
        each AI flag with the photo it came from. attn-api. "Day view" switches back to the old one-day list. -->
@@ -1162,6 +1167,10 @@ html,body{overflow-x:clip}
     setInterval(count, 60000);
     document.addEventListener("visibilitychange", function(){ if(document.visibilityState === "visible") count(); });
   })();
+
+  /* 2 Dec 2026 (Ian): Today tab, first, for the codes today-api accepts (Bella and admin codes). Opens first unless a link asked for a tab or a clean. */
+  (function(){ var asked = /[?&](tab|open)=/.test(location.search); if(!CODE || !window.PHHToday) return;
+    window.PHHToday.allowed(CODE).then(function(ok){ if(!ok) return; var b = $("tabToday"); b.hidden = false; if(!asked) setTab("today"); }); })();
 
   /* 26 Nov 2026 (Bella): a refresh or back/forward starts on today. A link to a day (Ask PHH, report links) keeps its ?date=. */
   var navType = ""; try{ var ne = performance.getEntriesByType("navigation")[0]; navType = ne ? ne.type : ""; }catch(e){}
@@ -3305,15 +3314,16 @@ html,body{overflow-x:clip}
   if(CODE) setTimeout(function(){ cvPost("board", {}).then(function(j){ CV.board = j; cvRender(); }).catch(function(){}); }, 1500);
   function cvTab(){ if(!$("cvDate").value){ $("cvDate").value = sydToday(); $("cvDate").min = sydToday(); cvLoadCleans(); } cvBoard(); }
 
-  var TITLES = { fb:"Housekeeper feedback", cover:"Cover shifts", cleans:"Cleaning", attention:"Needs attention", hk:"Housekeepers", props:"Properties", spring:"Spring cleans", cons:"Consumables", reviews:"Reviews", scores:"Scores", warn:"Warnings", insp:"Inspections", sched:"Schedule" };
+  var TITLES = { today:"Today", fb:"Housekeeper feedback", cover:"Cover shifts", cleans:"Cleaning", attention:"Needs attention", hk:"Housekeepers", props:"Properties", spring:"Spring cleans", cons:"Consumables", reviews:"Reviews", scores:"Scores", warn:"Warnings", insp:"Inspections", sched:"Schedule" };
   function setTab(t){
     state.tab = t;
     document.querySelectorAll(".tab").forEach(function(b){ b.setAttribute("aria-selected", String(b.getAttribute("data-tab") === t)); });
     $("sectionTitle").textContent = TITLES[t];
+    var td = t === "today"; $("tdView").hidden = !td; if(td && window.PHHToday) window.PHHToday.load($("tdView"), CODE);
     var fbt = t === "fb"; var day = t === "cleans" || t === "attention", spring = t === "spring", cons = t === "cons", rv = t === "reviews", insp = t === "insp", sched = t === "sched", scr = t === "scores", wn = t === "warn", cv = t === "cover";
     var aq = t === "attention" && !window.aqDayMode;
     $("dayView").hidden = !day || aq; $("aqView").hidden = !aq; if(aq && window.aqLoad) window.aqLoad();
-$("insView").hidden = day || spring || cons || rv || insp || sched || scr || wn || cv || fbt; $("fbView").hidden = !fbt; if(fbt && window.fbLoad) window.fbLoad(); if(spring && window.srqLoad) window.srqLoad(); $("wnView").hidden = !wn; $("cvView").hidden = !cv; $("scView").hidden = !scr; $("springView").hidden = !spring; $("consView").hidden = !cons; $("rvView").hidden = !rv;
+$("insView").hidden = td || day || spring || cons || rv || insp || sched || scr || wn || cv || fbt; $("fbView").hidden = !fbt; if(fbt && window.fbLoad) window.fbLoad(); if(spring && window.srqLoad) window.srqLoad(); $("wnView").hidden = !wn; $("cvView").hidden = !cv; $("scView").hidden = !scr; $("springView").hidden = !spring; $("consView").hidden = !cons; $("rvView").hidden = !rv;
     $("b4InspView").hidden = !insp; $("b4SchedView").hidden = !sched;
     $("pcBox").hidden = t !== "props"; $("assetBox").hidden = t !== "props"; if(t === "props"){ pcInit(); assetsInit(); }
     if(insp){ inspLoad(); }
@@ -3323,7 +3333,7 @@ $("insView").hidden = day || spring || cons || rv || insp || sched || scr || wn 
     else if(cv){ cvTab(); }
     else if(rv){ if(RV.data) rvRender(); else rvLoad(); }
     else if(cons){ $("consMsg").className = "msg"; $("consMsg").textContent = "Loading..."; consLoad(true).catch(function(e){ $("consMsg").className = "msg err"; $("consMsg").textContent = e.message; }); }
-    else if(spring) spLoad(); else if(fbt){} else if(day){ if(state.rows.length) renderRows(); } else loadIns();
+    else if(td){} else if(spring) spLoad(); else if(fbt){} else if(day){ if(state.rows.length) renderRows(); } else loadIns();
   }
   /* 26 Nov 2026 (Bella): tapping the Cleans tab always goes back to today. Other tabs keep the day you were on. */
   document.querySelectorAll(".tab").forEach(function(b){ b.addEventListener("click", function(){

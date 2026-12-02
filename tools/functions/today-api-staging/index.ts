@@ -77,7 +77,7 @@ async function build(me: { name: string; role: string }) {
   const arrived = new Set(arr.map((a: any) => String(a.res)));
   const pend = await inList("qa_phone_pending", "res, completed_at, test", "res", yRes, (q) => q.not("completed_at", "is", null));
   const onPhone = new Set(pend.filter((p: any) => !p.test && !subOf.has(String(p.res))).map((p: any) => String(p.res)));
-  const { data: liveCodes } = await sb.from("qa_cleaner_codes").select("cleaner_id, checks_from").eq("active", true).is("team_of", null).not("checks_from", "is", null);
+  const { data: liveCodes } = await sb.from("qa_cleaner_codes").select("cleaner_id, cleaner_name, checks_from, first_seen_at").eq("active", true).is("team_of", null).not("checks_from", "is", null);
   const pilotFrom = new Map((liveCodes ?? []).filter((k: any) => !/^TEST/i.test(String(k.cleaner_id))).map((k: any) => [String(k.cleaner_id), String(k.checks_from)]));
   const inPilot = (c: any) => c.cleaner_id && pilotFrom.has(String(c.cleaner_id)) && String(pilotFrom.get(String(c.cleaner_id))) <= String(c.clean_date);
   const propIds = [...new Set(yC.map((c) => String(c.property_id)).filter(Boolean))];
@@ -129,6 +129,20 @@ async function build(me: { name: string; role: string }) {
       buttons: [{ label: "Open clean", href: `${base}?date=${T}&open=${encodeURIComponent(r)}&tab=cleans`, screen: "clean" }, { label: "Open Cover", href: base + "?tab=cover", screen: "cover" }], noSkip: true });
     typed.set(r, 1);
   }
+  // Type 3 (before type 2, Ian 2 Dec): yesterday's AI score 2.5 or lower not actioned yet (not marked AI right / wrong,
+  // card not handled) is its own task, even when it also has a Needs attention card.
+  for (const c of yC) {
+    const r = String(c.res); if (typed.has(r)) continue;
+    const s = subOf.get(r); if (!s) continue;
+    const a: any = aiOf.get(String(s.id)); if (!a || a.score === null || Number(a.score) > 2.5 || a.checked_at) continue;
+    const k = attn.get(r); if (k && k.keys.every((x) => handled.has(x))) continue;
+    const ar = arrivalToday(c), next1 = !!c.next_arrival_at && String(c.next_arrival_at).slice(0, 10) === TM;
+    cands.push({ key: "t3:" + r, res: r, pattern: "t3.ai_under3", type: 3, pts: Math.round((3 - Number(a.score)) * 200) + (ar ? 300 : next1 ? 100 : 0) + 50, property: c.property_name,
+      why: `Yesterday's clean scored ${Number(a.score)} on the AI photo review and has not been actioned yet.` + (ar ? " Guests arrive today." : ""),
+      chips: ["From yesterday", arrChip(ar, c)].filter(Boolean), arrival: ar, since: Date.parse(s.submitted_at),
+      buttons: [{ label: "Open photos and score", href: `${base}?date=${Yd}&open=${encodeURIComponent(r)}&tab=cleans`, screen: "ai" }] });
+    typed.set(r, 3);
+  }
   // Type 2: open Needs attention cards on yesterday's cleans.
   for (const [r, x] of attn) {
     if (typed.has(r)) continue;
@@ -152,19 +166,6 @@ async function build(me: { name: string; role: string }) {
       buttons: [{ label: "Open card", href: base + "?tab=attention", screen: "attention" }], noSkip: a });
     typed.set(r, 2);
   }
-  // Type 3: yesterday's AI score 2.5 or lower, not marked AI right / wrong, not already a card.
-  for (const c of yC) {
-    const r = String(c.res); if (typed.has(r)) continue;
-    const s = subOf.get(r); if (!s) continue;
-    const a: any = aiOf.get(String(s.id)); if (!a || a.score === null || Number(a.score) > 2.5 || a.checked_at) continue;
-    const k = attn.get(r); if (k && k.keys.every((x) => handled.has(x))) continue;
-    const ar = arrivalToday(c), next1 = !!c.next_arrival_at && String(c.next_arrival_at).slice(0, 10) === TM;
-    cands.push({ key: "t3:" + r, res: r, pattern: "t3.ai_under3", type: 3, pts: Math.round((3 - Number(a.score)) * 200) + (ar ? 300 : next1 ? 100 : 0) + 50, property: c.property_name,
-      why: `Yesterday's clean scored ${Number(a.score)} on the AI photo review, not reviewed yet.` + (ar ? " Guests arrive today." : ""),
-      chips: ["From yesterday", arrChip(ar, c)].filter(Boolean), arrival: ar, since: Date.parse(s.submitted_at),
-      buttons: [{ label: "Open photos and score", href: `${base}?date=${Yd}&open=${encodeURIComponent(r)}&tab=cleans`, screen: "ai" }] });
-    typed.set(r, 3);
-  }
   // Type 4: yesterday's clean check with photos that never arrived, or "not at this property" still waiting for an office decision.
   for (const c of yC) {
     const r = String(c.res); if (typed.has(r)) continue;
@@ -180,15 +181,41 @@ async function build(me: { name: string; role: string }) {
       why: why + (a ? " Guests arrive today." : ""), chips: ["From yesterday", arrChip(a, c)].filter(Boolean), arrival: a, since: Date.parse(s.submitted_at), buttons: [openClean(r)] });
     typed.set(r, 4);
   }
-  // Type 5: housekeepers live on Clean Check with yesterday's cleans that have no clean check (person level).
-  const byHk = new Map<string, { name: string; id: string; res: string[]; arr: boolean; total: number }>();
-  for (const c of yC) { if (!inPilot(c)) continue; const id = String(c.cleaner_id); const x = byHk.get(id) ?? { name: hkName(c.cleaner_name), id, res: [], arr: false, total: 0 }; x.total++; if (!subOf.has(String(c.res)) && !onPhone.has(String(c.res))) { x.res.push(String(c.res)); if (arrivalToday(c)) x.arr = true; } byHk.set(id, x); }
-  for (const x of byHk.values()) {
-    if (!x.res.length) continue;
-    cands.push({ key: "t5:" + x.id, pattern: "t5.no_check", type: 5, pts: Math.min(400, x.res.length * 100) + (x.arr ? 300 : 0) + (x.res.length === x.total ? 100 : 0), property: x.name,
-      why: `${x.res.length} of yesterday's cleans ${x.res.length === 1 ? "has" : "have"} no clean check.` + (x.arr ? " One has guests arriving today." : ""),
-      chips: ["From yesterday"], arrival: x.arr, since: Date.parse(Y + "T00:00:00+11:00"),
-      buttons: [{ label: "Open their cleans", href: `${base}?date=${Yd}&tab=cleans&who=${encodeURIComponent(x.name)}`, screen: "cleans" }], resList: x.res });
+  // Type 5 (Ian 2 Dec): housekeepers who need a nudge, one line per person with every reason: should have started (start
+  // date today or earlier, never signed in), new and struggling (started in the last 14 days, under 70% of cleans checked),
+  // mixing HomHero and Clean Check (last 7 days), or yesterday's cleans with no clean check. Listed even when those cleans
+  // are also Needs attention cards. Only housekeepers in the rollout (they have a start date); the paused rest are not.
+  const codeRows = (liveCodes ?? []).filter((k: any) => !/^TEST/i.test(String(k.cleaner_id)) && !isTestName(k.cleaner_name) && !isOwner(k.cleaner_name) && String(k.checks_from) <= T);
+  const wk0 = addDays(T, -7), d14 = addDays(T, -14);
+  const wkC = (await inList("qa_cleans", "res, cleaner_id, clean_date, hh_status, hh_cleaned_at, property_name, cleaner_name", "cleaner_id", codeRows.map((k: any) => String(k.cleaner_id)), (q) => q.gte("clean_date", wk0).lte("clean_date", Y)))
+    .filter((c: any) => !DEAD.has(c.hh_status) && !/not\s*required/i.test(c.hh_status || "") && !String(c.res || "").startsWith("TEST-") && !isTestName(c.property_name) && inPilot(c));
+  const wkSub = new Set((await inList("qa_submissions", "res", "res", wkC.map((c: any) => String(c.res)), (q) => q.not("submitted_at", "is", null))).map((x: any) => String(x.res)));
+  const dshort = (d: string) => new Date(d + "T12:00:00Z").toLocaleDateString("en-AU", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" });
+  for (const k of codeRows) {
+    const id = String(k.cleaner_id), name = hkName(k.cleaner_name), from = String(k.checks_from);
+    const mine = wkC.filter((c: any) => String(c.cleaner_id) === id && String(c.clean_date) >= from);
+    const checked = mine.filter((c: any) => wkSub.has(String(c.res))).length;
+    const hhOnly = mine.filter((c: any) => !wkSub.has(String(c.res)) && c.hh_cleaned_at && !onPhone.has(String(c.res))).length;
+    const yMine = yC.filter((c: any) => String(c.cleaner_id) === id && inPilot(c));
+    const yNo = yMine.filter((c: any) => !subOf.has(String(c.res)) && !onPhone.has(String(c.res)));
+    const todayN = tC.filter((c: any) => String(c.cleaner_id) === id).length;
+    const never = !k.first_seen_at, startsToday = from === T, isNew = from >= d14;
+    const mixed = checked > 0 && hhOnly > 0;
+    const struggling = isNew && !never && mine.length >= 2 && checked / mine.length < 0.7;
+    const justStarted = from >= addDays(T, -3); // Ian 2 Dec: the newest batch is always listed so the first days get watched
+    if (!never && !mixed && !struggling && !yNo.length && !justStarted) continue;
+    const parts: string[] = [], chips: string[] = [];
+    if (never && startsToday) { parts.push(`Starts on Clean Check today and hasn't signed in yet${todayN ? ` (${todayN} clean${todayN === 1 ? "" : "s"} today)` : ""}.`); chips.push("Starts today"); }
+    else if (never) { parts.push(`Started ${dshort(from)} but has never signed in.`); chips.push("Never signed in"); }
+    if (struggling) { parts.push(`New (started ${dshort(from)}): ${checked} of ${mine.length} cleans checked so far.`); chips.push("New"); }
+    if (mixed) { parts.push(`Last 7 days: ${checked} clean check${checked === 1 ? "" : "s"}, ${hhOnly} ticked in HomHero only.`); chips.push("HomHero and Clean Check"); }
+    if (yNo.length && !never) parts.push(`${yNo.length} of ${yMine.length} cleans yesterday with no clean check.`);
+    if (justStarted && !never && !struggling) { parts.push(startsToday ? `Starts on Clean Check today and has signed in${todayN ? ` (${todayN} clean${todayN === 1 ? "" : "s"} today)` : ""}.` : `New batch (started ${dshort(from)}): ${checked} of ${mine.length} cleans checked so far.`); chips.push("New batch"); }
+    const arr = yNo.some((c: any) => arrivalToday(c));
+    cands.push({ key: "t5:" + id, pattern: never ? (startsToday ? "t5.starts_today" : "t5.never_signed_in") : struggling ? "t5.new_struggling" : mixed ? "t5.mixed" : yNo.length ? "t5.no_check" : "t5.new_batch", type: 5,
+      pts: (justStarted ? 50 : 0) + (never ? (startsToday && todayN ? 450 : 400) : 0) + (struggling ? 200 : 0) + (mixed ? 150 : 0) + Math.min(300, yNo.length * 100) + (arr ? 300 : 0), property: name,
+      why: parts.join(" ") + (arr ? " One has guests arriving today." : ""), chips, arrival: arr, since: Date.parse(from + "T00:00:00+11:00"),
+      buttons: [{ label: "Open their cleans", href: `${base}?date=${yNo.length ? Yd : T}&tab=cleans&who=${encodeURIComponent(name)}`, screen: "cleans" }], resList: yNo.map((c: any) => String(c.res)) });
   }
 
   // v2 (2 Dec, Ian): five daily tasks, one per kind of work, similar items grouped into one task. Always all five,
@@ -200,24 +227,22 @@ async function build(me: { name: string; role: string }) {
 
   const scored = cands.map((c) => ({ ...c, score: TYPE_BASE[c.type] + Math.min(999, c.pts) }))
     .sort((a, b) => b.score - a.score || Number(b.arrival) - Number(a.arrival) || a.since - b.since || String(a.key).localeCompare(String(b.key)));
-  // A housekeeper (type 5) only counts for cleans not already listed in another task.
-  const listedRes = new Set(scored.filter((c) => c.type < 5 && c.res).map((c) => c.res as string));
-  const items = scored.filter((c) => c.type < 5 || (c.resList ?? []).some((r) => !listedRes.has(r)));
+  const items = scored;
   const TASKS: Record<number, { title: string; todo: string; button: Btn }> = {
     1: { title: "Get unfinished cleans done", todo: "Yesterday's cleans with no clean check and no HomHero tick, and today's cleans with no housekeeper where guests arrive today. Find out what happened and get each one covered.", button: { label: "Open yesterday's cleans", href: `${base}?date=${Y}&tab=cleans`, screen: "cleans" } },
     2: { title: "Clear Needs attention", todo: "Open cards from yesterday's cleans. Work them in Needs attention (Do this for me can sort them first). Guests arriving today go first.", button: { label: "Open Needs attention", href: base + "?tab=attention", screen: "attention" } },
-    3: { title: "Review low AI scores", todo: "Yesterday's clean checks the AI scored under 3 that nobody has looked at. Open the photos and mark AI was right or AI was wrong.", button: { label: "Open yesterday's cleans", href: `${base}?date=${Y}&tab=cleans`, screen: "cleans" } },
+    3: { title: "Action low AI scores", todo: "Yesterday's clean checks the AI scored under 3 that nobody has actioned yet. Open the photos, mark AI was right or AI was wrong, and get anything real fixed today.", button: { label: "Open yesterday's cleans", href: `${base}?date=${Y}&tab=cleans`, screen: "cleans" } },
     4: { title: "Sort missing photos", todo: "Photos from yesterday's clean checks that never arrived, and \"not at this property\" items waiting for your decision.", button: { label: "Open yesterday's cleans", href: `${base}?date=${Y}&tab=cleans`, screen: "cleans" } },
-    5: { title: "Follow up clean checks not sent", todo: "Housekeepers on Clean Check with cleans yesterday and no clean check. Follow up through Housekeepers or Cleans.", button: { label: "Open Housekeepers", href: base + "?tab=hk", screen: "hk" } },
+    5: { title: "Housekeepers who need a nudge", todo: "Housekeepers in the rollout who should have started but haven't signed in, the newest batch in their first days, new starters who look stuck, anyone switching between HomHero and Clean Check, and anyone with yesterday's cleans unchecked. Follow up through Housekeepers (Marson for codes and sign-in).", button: { label: "Open Housekeepers", href: base + "?tab=hk", screen: "hk" } },
   };
-  const LBL5 = ["", "NOT DONE", "NEEDS ATTENTION", "AI UNDER 3", "MISSING PHOTOS", "NO CHECK SENT"];
+  const LBL5 = ["", "NOT DONE", "NEEDS ATTENTION", "AI UNDER 3", "MISSING PHOTOS", "HOUSEKEEPERS"];
   const tasks = [1, 2, 3, 4, 5].map((t) => {
     const its = items.filter((c) => c.type === t);
     const key = "t" + t + ":all", hs = hiddenState(key), arrival = its.some((c) => c.arrival);
     return { key, type: t, label: LBL5[t], title: TASKS[t].title, todo: TASKS[t].todo, button: TASKS[t].button, pattern: "task" + t,
       count: its.length, arrival, score: its.length ? its[0].score : 0, hidden: hs, noSkip: arrival && hm >= 13 * 60,
-      items: its.slice(0, 8).map((c) => ({ key: c.key, pattern: c.pattern, property: c.property, why: c.why, chips: c.chips, arrival: c.arrival, button: c.buttons[0] })),
-      more: Math.max(0, its.length - 8) };
+      items: its.slice(0, 12).map((c) => ({ key: c.key, pattern: c.pattern, property: c.property, why: c.why, chips: c.chips, arrival: c.arrival, button: c.buttons[0] })),
+      more: Math.max(0, its.length - 12) };
   }).sort((a, b) => Number(!!a.hidden) - Number(!!b.hidden) || Number(b.count > 0) - Number(a.count > 0) || b.score - a.score || a.type - b.type)
     .map((t, i) => ({ ...t, rank: i + 1 }));
 

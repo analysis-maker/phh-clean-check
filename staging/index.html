@@ -394,6 +394,13 @@ input,textarea,select{font-size:19px}
     <h1 id="pickh1">Today's cleans</h1>
     <div class="meta" id="pickmeta">Enter your code to see your cleans for today.</div>
     <div class="due">Complete and submit each clean check by 3pm.</div>
+    <!-- 2 Dec 2026 weekly review (Ian + Bella): a general, no-blame note asking whether photo uploads are failing. STAGING ONLY. Shows once, can be dismissed on this phone. -->
+    <div id="phhupnote" class="note" hidden style="margin:10px 0 0;padding:10px 12px;border:1px solid #cfe9e6;background:#e6f5f3;border-radius:6px;font-size:13px">
+      <b>Are your photo uploads failing?</b> If a photo will not upload, or you took it again on a second phone, please tell the office (or Bella). Nobody is in trouble. We just want to fix it.
+      <button type="button" id="phhupnoteX" style="display:block;margin-top:8px;border:1px solid #23807a;background:#fff;color:#23807a;border-radius:4px;padding:4px 10px;font:inherit;cursor:pointer">Got it</button>
+    </div>
+    <script>(function(){ try{ var n = document.getElementById("phhupnote"), k = "phh-upnote-dismissed-1"; if(localStorage.getItem(k)) return; n.hidden = false;
+      document.getElementById("phhupnoteX").addEventListener("click", function(){ n.hidden = true; try{ localStorage.setItem(k, "1"); }catch(e){} }); }catch(e){} })();</script>
   </header>
   <div class="pushbox" id="pushbox" hidden></div>
   <div id="phhcover" hidden></div>

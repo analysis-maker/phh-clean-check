@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en-AU"><head><meta charset="utf-8"><meta name="phh-build" content="20261202033534"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<html lang="en-AU"><head><meta charset="utf-8"><meta name="phh-build" content="20261202060937"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <meta name="referrer" content="no-referrer">
 <link rel="manifest" href="manifest.webmanifest">
@@ -613,6 +613,11 @@ html,body{overflow-x:clip}
     ".td-grey{color:#8b979e;font-size:12px;margin-top:8px}.td-err{color:#c2412f}" +
     ".td-toast{background:#26323a;color:#fff;border-radius:6px;padding:8px 12px;font-size:13px;margin:0 0 10px;display:flex;gap:10px;align-items:center}" +
     ".td-toast button{background:none;border:1px solid rgba(255,255,255,.6);color:#fff;border-radius:4px;padding:2px 8px;font:inherit;cursor:pointer}" +
+    ".td-msgbtn{background:none;border:1px solid #23807a;color:#23807a;border-radius:5px;padding:3px 9px;font:inherit;font-size:12.5px;font-weight:500;cursor:pointer;margin-top:6px}" +
+    ".td-msg{margin-top:8px;background:#f6f8f8;border:1px solid #e1e5e7;border-radius:6px;padding:10px}" +
+    ".td-msg textarea{width:100%;box-sizing:border-box;min-height:110px;font:inherit;font-size:13px;padding:8px;border:1px solid #d5dbde;border-radius:5px;resize:vertical}" +
+    ".td-msg .r{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px}.td-msg .n{font-size:12px;color:#5d6b73}" +
+    ".td-msg .ok{font-size:12.5px;color:#2f7d4f;font-weight:500}" +
     "@media (max-width:560px){.td-quiet{margin-left:0;width:100%}.td-items li{flex-wrap:wrap}}";
   var styled = false, timer = null;
   function el(t, c, x){ var e = document.createElement(t); if(c) e.className = c; if(x !== undefined && x !== null) e.textContent = x; return e; }
@@ -634,6 +639,34 @@ html,body{overflow-x:clip}
       if(undoTask){ var u = el("button", "", "Undo"); u.type = "button"; u.addEventListener("click", function(){ toastEl.hidden = true; act(undoTask, "undo").then(refresh); }); toastEl.appendChild(u); }
       toastEl.hidden = false; clearTimeout(toast._t); toast._t = setTimeout(function(){ if(toastEl) toastEl.hidden = true; }, 12000); }
 
+    function copyText(text, ta){
+      if(navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text).then(function(){ return true; }, function(){ return legacy(); });
+      return Promise.resolve(legacy());
+      function legacy(){ try { ta.focus(); ta.select(); return document.execCommand("copy"); } catch(e){ return false; } }
+    }
+    function msgBox(m){
+      var wrap = el("div"), b = el("button", "td-msgbtn", "Draft message to " + m.first); b.type = "button"; wrap.appendChild(b);
+      var box = el("div", "td-msg"); box.hidden = true;
+      var ta = el("textarea"); ta.value = m.text; ta.maxLength = 2000; box.appendChild(ta);
+      var r = el("div", "r");
+      var go1 = el("button", "td-btn", m.slack ? "Copy and open Slack" : "Copy message"); go1.type = "button"; r.appendChild(go1);
+      var go2 = null; if(m.slack){ go2 = el("button", "td-btn ghost", "Copy only"); go2.type = "button"; r.appendChild(go2); }
+      var note = el("span", "n", m.slack ? "Opens their Slack profile: tap Message, paste and send." : "Not on our Slack. Paste it into a text or email."); r.appendChild(note);
+      box.appendChild(r); wrap.appendChild(box);
+      b.addEventListener("click", function(){ box.hidden = !box.hidden; if(!box.hidden) ta.focus(); });
+      function done(openSlack){
+        var text = ta.value.trim(); if(!text) return;
+        var win = openSlack ? window.open("https://profhh.slack.com/team/" + encodeURIComponent(m.slack), "_blank") : null; if(win) try { win.opener = null; } catch(e){}
+        copyText(text, ta).then(function(ok){
+          post("nudge", { cleanerId: m.cleanerId, res: m.res, action: openSlack ? "slack" : "copied", text: text }).catch(function(){});
+          r.innerHTML = ""; r.appendChild(el("span", "ok", (ok ? "Copied. " : "Select the text and copy it. ") + (openSlack ? (win ? "Paste it into their Slack message and send." : "Open Slack and paste it to " + m.first + ".") : "Paste it into a text or email to " + m.first + ".")));
+          b.textContent = "Message drafted for " + m.first; b.disabled = true;
+        });
+      }
+      go1.addEventListener("click", function(){ done(!!m.slack); });
+      if(go2) go2.addEventListener("click", function(){ done(false); });
+      return wrap;
+    }
     function taskCard(t){
       var c = el("div", "td-task" + (t.arrival ? " arr" : "")); c.appendChild(el("div", "td-n", String(t.rank)));
       var b = el("div", "td-b"), top = el("div", "td-top");
@@ -644,6 +677,7 @@ html,body{overflow-x:clip}
       t.items.forEach(function(it){
         var li = el("li"), x = el("div", "x"); x.appendChild(el("div", "p", it.property)); x.appendChild(el("div", "w", it.why));
         (it.chips || []).forEach(function(ch){ x.appendChild(el("span", "td-chip" + (/Arrival today/.test(ch) ? " a" : ""), ch)); });
+        if(it.msg) x.appendChild(msgBox(it.msg));
         li.appendChild(x);
         if(it.button){ var a = el("a", "", it.button.label); a.href = it.button.href;
           a.addEventListener("click", function(e){ e.preventDefault(); go({ key: it.key, pattern: it.pattern, type: t.type, rank: t.rank, score: t.score }, it.button.href, it.button.screen); }); li.appendChild(a); }
@@ -684,7 +718,7 @@ html,body{overflow-x:clip}
       d.tasks.forEach(function(t){ box.appendChild(t.count && !t.hidden ? taskCard(t) : clearRow(t)); });
       if(d.also){ var al = el("div", "td-also"), a = el("a", "", d.also.text); a.href = d.also.href; al.appendChild(a); box.appendChild(al); }
       if(d.stuck) box.appendChild(el("p", "td-grey", d.stuck + " of yesterday's clean check" + (d.stuck === 1 ? " is" : "s are") + " finished on a phone, not sent yet (left off the list)."));
-      box.appendChild(el("p", "td-grey", "Buttons open the existing screens. Nothing here sends a message, closes a card or changes HomHero."));
+      box.appendChild(el("p", "td-grey", "Buttons open the existing screens. Nothing here sends a message, closes a card or changes HomHero. Draft messages are copied for you to send yourself."));
     }
     function refresh(){ return post("list").then(render).catch(function(e){ box.innerHTML = ""; box.appendChild(el("p", "td-err", e.status === 403 ? "This code can't open Today." : e.message)); }); }
     if(!box.firstChild) box.appendChild(el("p", "td-grey", "Loading..."));

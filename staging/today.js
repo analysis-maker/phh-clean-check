@@ -161,7 +161,7 @@
       b.addEventListener("click", function(){ box.hidden = !box.hidden; if(!box.hidden) ta.focus(); });
       function done(openSlack){
         var text = ta.value.trim(); if(!text) return;
-        var win = openSlack ? window.open("https://profhh.slack.com/team/" + encodeURIComponent(m.slack), "_blank", "noopener") : null;
+        var win = openSlack ? window.open("https://profhh.slack.com/team/" + encodeURIComponent(m.slack), "_blank") : null; if(win) try { win.opener = null; } catch(e){}
         copyText(text, ta).then(function(ok){
           post("nudge", { cleanerId: m.cleanerId, res: m.res, action: openSlack ? "slack" : "copied", text: text }).catch(function(){});
           r.innerHTML = ""; r.appendChild(el("span", "ok", (ok ? "Copied. " : "Select the text and copy it. ") + (openSlack ? (win ? "Paste it into their Slack message and send." : "Open Slack and paste it to " + m.first + ".") : "Paste it into a text or email to " + m.first + ".")));

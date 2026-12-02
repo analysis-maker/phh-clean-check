@@ -108,7 +108,7 @@
       h.appendChild(el("p", "", "Clean check data: live  |  HomHero clean list: " + (d.freshness.lastSync ? "synced " + hm(d.freshness.lastSync) : "not synced yet")));
       if(d.freshness.stale) h.appendChild(el("div", "td-stale", "HomHero clean list last synced " + hm(d.freshness.lastSync) + ". Today's assignments may be out of date."));
       box.appendChild(h);
-      var bar = el("div", "td-bar"); bar.appendChild(el("b", "", "Today's 5 tasks")); var rb = el("button", "td-btn ghost", "Refresh"); rb.type = "button"; rb.addEventListener("click", refresh); bar.appendChild(rb); box.appendChild(bar);
+      var bar = el("div", "td-bar"); bar.appendChild(el("b", "", "Today's tasks")); var rb = el("button", "td-btn ghost", "Refresh"); rb.type = "button"; rb.addEventListener("click", refresh); bar.appendChild(rb); box.appendChild(bar);
       toastEl = el("div", "td-toast"); toastEl.hidden = true; box.appendChild(toastEl);
       d.tasks.forEach(function(t){ box.appendChild(t.count && !t.hidden ? taskCard(t) : clearRow(t)); });
       if(d.also){ var al = el("div", "td-also"), a = el("a", "", d.also.text); a.href = d.also.href; al.appendChild(a); box.appendChild(al); }

@@ -1,8 +1,9 @@
 /* PHH Clean Check - "Today" tab (2 Dec 2026, Ian). STAGING. Shared by office.html (first tab, Bella and admin codes)
-   and manager.html (first tab, manager code). Five daily tasks, one per kind of work, with similar items grouped
-   into one task, ranked by their most urgent item. Data: today-api-staging.
-   Nothing here sends a message, closes a card or changes HomHero: buttons open the existing screens, and
-   Skip / Snooze / "Why not urgent?" are only logged.
+   and manager.html (first tab, manager code). Grouped daily tasks (five kinds plus "Guest risks this week",
+   plus screen/print and consumables when the staging API returns them), ranked by their most urgent item.
+   Data: today-api-staging. Nothing here sends a message, closes a card or changes HomHero: buttons open the
+   existing screens. Skip / Snooze / "Why not urgent?" are logged so the list can learn. Approve / Edit /
+   Suggest / Undo are saved on the staging server (qa_today_decisions) with a local fallback.
    Use: PHHToday.load(containerElement, code) */
 (function(){
   "use strict";
@@ -42,7 +43,7 @@
     ".td-grey{color:#8b979e;font-size:12px;margin-top:8px}.td-err{color:#c2412f}" +
     ".td-toast{background:#26323a;color:#fff;border-radius:6px;padding:8px 12px;font-size:13px;margin:0 0 10px;display:flex;gap:10px;align-items:center}" +
     ".td-toast button{background:none;border:1px solid rgba(255,255,255,.6);color:#fff;border-radius:4px;padding:2px 8px;font:inherit;cursor:pointer}" +
-    "@media (max-width:560px){.td-quiet{margin-left:0;width:100%}.td-items li{flex-wrap:wrap}}";
+    ".td-drf{margin-top:8px;border-top:1px dashed #e1e5e7;padding-top:8px}.td-dt{font-size:12px;color:#5d6b73;margin:0 0 4px}.td-tx{background:#e6f5f3;border-radius:6px;padding:8px 10px;font-size:13px;white-space:pre-wrap}.td-drf textarea,.td-drf input{width:100%;box-sizing:border-box;font:inherit;border:1px solid #e1e5e7;border-radius:4px;padding:6px 8px;margin-top:6px}.td-dr{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;align-items:center}.td-st{font-size:12px;color:#23807a;font-weight:500}@media (max-width:560px){.td-quiet{margin-left:0;width:100%}.td-items li{flex-wrap:wrap}}";
   var styled = false, timer = null;
   function el(t, c, x){ var e = document.createElement(t); if(c) e.className = c; if(x !== undefined && x !== null) e.textContent = x; return e; }
   function hm(iso){ return new Date(iso).toLocaleTimeString("en-AU", { timeZone: TZ, hour:"numeric", minute:"2-digit" }); }
@@ -56,6 +57,41 @@
         .then(function(r){ return r.json().then(function(j){ if(!r.ok){ var e = new Error(j.error || ("Error " + r.status)); e.status = r.status; throw e; } return j; }); }); }
     function act(o, action, extra, keep){ var b = { key: o.key, pattern: o.pattern, type: o.type, rank: o.rank, score: o.score, action: action, noSkip: !!o.noSkip };
       for(var k in (extra || {})) b[k] = extra[k]; return post("act", b, keep); }
+    /* Approve / Edit / Suggest (2 Dec 2026, Ian). STAGING ONLY. Try the server first (qa_today_decisions via today-api-staging).
+       If that fails, keep the decision on this device. Nothing is sent to a housekeeper, owner or HomHero. Consumables are for Bella only. */
+    var PRESET = { low_score:"Thanks for yesterday's clean. One room's photos need another look. Could you check them and tell us if anything was missed?", screen_photo:"Quick check: one photo looked like a photo of a screen or a print. If the app had trouble uploading, tell us and we will fix it. No blame.", blurry:"Some photos were blurry. Could you retake them next time with the phone held steady?", missing_photos:"Some photos are missing from the clean check. Could you add them while you are on site next time?", unassigned:"A clean today has no housekeeper yet. Pick one, or ask for cover.", homhero_holdout:"Reminder: please finish your clean check in the Clean Check app when you can.", consumable:"Consumables top-up is due for this property. Reminder for the office to arrange.", platform_risk:"This listing is close to a platform warning. Please check the last clean and any open issues.", "t7.screen_photo":"A photo looks like a screen or a print. If the app had trouble uploading, tell the office and we will fix it. No blame.", "t8.consumables_waiting":"Consumables are waiting to be collected. Reminder for Bella / the office only.", "t5.mixed":"Still ticking some cleans only in HomHero. The bulk clear on Needs attention can close those. Nothing is sent from Today." };
+    var DKEY = "phh-today-decisions", dayStr = "";
+    function dstore(){ try{ return JSON.parse(localStorage.getItem(DKEY) || "{}"); }catch(e){ return {}; } }
+    function dsave(o){ try{ localStorage.setItem(DKEY, JSON.stringify(o)); }catch(e){} }
+    function dkey(it){ return (dayStr || "") + "|" + (it.key || it.property); }
+    function drafts(it, b){
+      var base = it.draft || PRESET[it.pattern] || PRESET[it.type] || "Please review this one and say if anything is blocking it.";
+      var box = el("div", "td-drf"), k = dkey(it), loc = dstore()[k], cur = it.decision ? { kind: it.decision.action, text: it.decision.note } : loc;
+      box.appendChild(el("p", "td-dt", (it.type === 8 || it.type === "consumable" || /consumable/.test(it.pattern || "")) ? "Suggested note (for Bella only; not sent to anyone)" : "Suggested note (not sent from this page)"));
+      var tx = el("div", "td-tx", cur && cur.text ? cur.text : base); box.appendChild(tx);
+      function labelOf(kind){ return ({ approve:"Approved", edit:"Edited and approved", suggest:"Change suggested" })[kind] + ". Nothing was sent."; }
+      var st = el("span", "td-st", cur ? labelOf(cur.kind) : "");
+      var row = el("div", "td-dr"), ap = el("button", "td-btn", "Approve"), ed = el("button", "td-btn ghost", "Edit"), su = el("button", "td-btn ghost", "Suggest"), undo = el("button", "td-btn ghost", "Undo");
+      [ap, ed, su, undo].forEach(function(x){ x.type = "button"; }); undo.hidden = !cur;
+      function rec(kind, text){
+        function ok(where){ var o = dstore(); o[k] = { kind: kind, text: text, at: new Date().toISOString(), where: where }; dsave(o); tx.textContent = text; st.textContent = labelOf(kind) + (where === "local" ? " Saved on this device only (server unreachable)." : ""); undo.hidden = false; }
+        act(it, kind, { note: text }).then(function(){ ok("server"); }).catch(function(){ ok("local"); });
+      }
+      var ta = el("textarea"); ta.rows = 3; ta.maxLength = 400; ta.hidden = true; ta.setAttribute("aria-label", "Edit the note");
+      var si = el("input"); si.maxLength = 200; si.hidden = true; si.placeholder = "What should change? One line"; si.setAttribute("aria-label", "Suggestion");
+      var go = el("button", "td-btn", "Save"); go.type = "button"; go.hidden = true; var mode = "";
+      function closeEd(){ ta.hidden = si.hidden = go.hidden = true; }
+      ap.addEventListener("click", function(){ rec("approve", tx.textContent); closeEd(); });
+      ed.addEventListener("click", function(){ mode = "edit"; ta.value = tx.textContent; ta.hidden = false; si.hidden = true; go.hidden = false; ta.focus(); });
+      su.addEventListener("click", function(){ mode = "suggest"; si.value = ""; si.hidden = false; ta.hidden = true; go.hidden = false; si.focus(); });
+      go.addEventListener("click", function(){ if(mode === "edit" && ta.value.trim()) rec("edit", ta.value.trim()); else if(mode === "suggest" && si.value.trim()) rec("suggest", tx.textContent + "\n[Suggestion: " + si.value.trim() + "]"); else return; closeEd(); });
+      undo.addEventListener("click", function(){
+        function clear(){ var o = dstore(); delete o[k]; dsave(o); tx.textContent = base; st.textContent = ""; undo.hidden = true; }
+        act(it, "undo").then(clear).catch(clear);
+      });
+      row.appendChild(ap); row.appendChild(ed); row.appendChild(su); row.appendChild(undo); row.appendChild(st);
+      box.appendChild(row); box.appendChild(ta); box.appendChild(si); box.appendChild(go); b.appendChild(box);
+    }
     function go(o, href, screen){ var done = false, nav = function(){ if(done) return; done = true; location.href = href; };
       act(o, "opened", { next: screen }, true).then(nav, nav); setTimeout(nav, 800); }
     var toastEl = null;
@@ -75,7 +111,8 @@
         (it.chips || []).forEach(function(ch){ x.appendChild(el("span", "td-chip" + (/Arrival today/.test(ch) ? " a" : ""), ch)); });
         li.appendChild(x);
         if(it.button){ var a = el("a", "", it.button.label); a.href = it.button.href;
-          a.addEventListener("click", function(e){ e.preventDefault(); go({ key: it.key, pattern: it.pattern, type: t.type, rank: t.rank, score: t.score }, it.button.href, it.button.screen); }); li.appendChild(a); }
+          a.addEventListener("click", function(e){ e.preventDefault(); go({ key: it.key, pattern: it.pattern, type: it.type || t.type, rank: t.rank, score: t.score }, it.button.href, it.button.screen); }); li.appendChild(a); }
+        drafts({ key: it.key, pattern: it.pattern, type: it.type || t.type, rank: t.rank, score: t.score, decision: it.decision, draft: it.draft, noSkip: it.noSkip, property: it.property }, x);
         ul.appendChild(li);
       });
       b.appendChild(ul);
@@ -101,6 +138,7 @@
       return r;
     }
     function render(d){
+      dayStr = d.today || "";
       box.innerHTML = "";
       var h = el("div", "td-head"), h2 = el("h2", "", "Today " + dlong(d.today)); h2.appendChild(el("span", "t", "Sydney " + hm(d.now))); h.appendChild(h2);
       h.appendChild(el("p", "", "3pm standard: " + left(d.toThreePm)));
@@ -113,7 +151,7 @@
       d.tasks.forEach(function(t){ box.appendChild(t.count && !t.hidden ? taskCard(t) : clearRow(t)); });
       if(d.also){ var al = el("div", "td-also"), a = el("a", "", d.also.text); a.href = d.also.href; al.appendChild(a); box.appendChild(al); }
       if(d.stuck) box.appendChild(el("p", "td-grey", d.stuck + " of yesterday's clean check" + (d.stuck === 1 ? " is" : "s are") + " finished on a phone, not sent yet (left off the list)."));
-      box.appendChild(el("p", "td-grey", "Buttons open the existing screens. Nothing here sends a message, closes a card or changes HomHero."));
+      box.appendChild(el("p", "td-grey", "Buttons open the existing screens. Approve / Edit / Suggest are saved on the staging server (or on this device if the server is unreachable). Skip and Why not urgent? are logged so the list can learn. Nothing here sends a message, closes a card or changes HomHero."));
     }
     function refresh(){ return post("list").then(render).catch(function(e){ box.innerHTML = ""; box.appendChild(el("p", "td-err", e.status === 403 ? "This code can't open Today." : e.message)); }); }
     if(!box.firstChild) box.appendChild(el("p", "td-grey", "Loading..."));

@@ -44,7 +44,7 @@ export const V1_IDS = new Set(["sc_skirting", "sc_grout", "sc_walls", "sc_blinds
 // After photos of set spots (Bella, 1 Dec 2026: "particular photos relating to spring clean ... rather than general overview of areas").
 // Each spot needs an after photo or N/A (e.g. no ceiling fans). Photo n = position here; n above the list = optional extra photos.
 // Ids are kept forever. A draft that already had after photos before PHOTOS_FROM keeps the old "at least one after photo".
-export const PHOTOS_FROM = "2026-12-01T03:30:00Z";
+export const PHOTOS_FROM = "2026-12-02T03:15:00Z";
 export const SPRING_PHOTO_SPOTS: [string, string][] = [
   ["ph_windows", "Windows, inside glass"],
   ["ph_sills", "Inside window sills and tracks"],

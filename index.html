@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="phh-build" content="20261202010415"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<html lang="en"><head><meta charset="utf-8"><meta name="phh-build" content="20261202031827"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#ffffff">
@@ -186,6 +186,12 @@ li.na .nabtn{color:var(--ink);background:var(--offset)}
 .spphotos{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px;margin-top:10px}
 .spphotos .ph{min-height:0}
 .spphotos .ph.add .shot{font-weight:700}
+.spspot{display:flex;flex-direction:column;gap:6px;min-width:0}
+.spspot .nab{font:inherit;font-size:.8rem;font-weight:700;border:1px solid var(--line);border-radius:999px;background:var(--surface);color:var(--primary);padding:6px 10px;cursor:pointer}
+.spspot.na .ph{opacity:.45}
+.spspot.na .nab{background:var(--offset);color:var(--ink)}
+.spphotos.spots{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
+.spextra{grid-column:1/-1;margin:6px 0 0;font-size:.88rem;color:var(--muted)}
 .sptop .notes{margin:10px 0 0;padding:10px 12px;border-radius:10px;background:var(--teal-hl);font-size:.95rem}
 .spdone{text-align:center;padding:24px 8px}
 .spdone .big{font-size:1.3rem;font-weight:700;margin:0 0 8px}
@@ -2453,7 +2459,7 @@ window.PHH_CHECKLIST = {
           /* Staff: office view, or the maintenance dashboard for a maintenance code (staging asks office-api which one). */
           return fetch(OFFICE_API + "-v2/login", { method:"POST", headers:{ "content-type":"application/json" }, body: JSON.stringify({ code: code }) })
             .then(function(r){ return r.ok ? r.json() : {}; }).catch(function(){ return {}; })
-            .then(function(v){ var mv = v && v.view === "maintenance"; try{ localStorage.setItem("phh-staff-view", mv ? "maintenance" : "office"); }catch(e){} location.href = mv ? "maintenance.html?v=1112b" : "office.html?v=1202t"; });
+            .then(function(v){ var mv = v && v.view === "maintenance"; try{ localStorage.setItem("phh-staff-view", mv ? "maintenance" : "office"); }catch(e){} location.href = mv ? "maintenance.html?v=1112b" : "office.html?v=1202s"; });
         })
         .catch(function(e){ reset(e.message, true); });
     }
@@ -2699,7 +2705,7 @@ window.PHH_CHECKLIST = {
         loadList(v);
       });
     }
-    $("hubstaff").addEventListener("click", function(){ var h = hubSaved(); if(!h || !h.staff) return; try{ localStorage.setItem("phh-staff-code", h.staff); localStorage.setItem("phh-staff-view", "office"); }catch(e){} location.href = "office.html?v=1202t"; });
+    $("hubstaff").addEventListener("click", function(){ var h = hubSaved(); if(!h || !h.staff) return; try{ localStorage.setItem("phh-staff-code", h.staff); localStorage.setItem("phh-staff-view", "office"); }catch(e){} location.href = "office.html?v=1202s"; });
     $("hubowner").addEventListener("click", function(){ var h = hubSaved(); if(!h || !h.owner) return; try{ localStorage.setItem("phh-owner-code", h.owner); }catch(e){} location.href = "owner.html"; });
     $("hubclean").addEventListener("click", function(){ var h = hubSaved(); if(!h || !h.cleaner) return; $("hubbox").hidden = true; if($("hubback")){ $("hubback").textContent = "\u2190 " + (h.name ? h.name + "'s menu" : "Menu"); $("hubback").hidden = false; } var du = document.querySelector("#pick .due"); if(du) du.hidden = false; loadList(h.cleaner); });
     $("hubout").addEventListener("click", function(e){ e.preventDefault(); try{ localStorage.removeItem(HUB_KEY); }catch(x){} $("hubbox").hidden = true; $("code").value = ""; reset(""); });
@@ -2720,7 +2726,7 @@ window.PHH_CHECKLIST = {
     $("switchcode").addEventListener("click", function(e){ e.preventDefault(); $("code").value = ""; reset(""); });
     var staffSaved = ""; try{ staffSaved = localStorage.getItem("phh-staff-code") || ""; }catch(e){}
     var staffView = ""; try{ staffView = localStorage.getItem("phh-staff-view") || ""; }catch(e){}
-    if(staffSaved){ location.replace(staffView === "maintenance" ? "maintenance.html?v=1112b" : "office.html?v=1202t"); return; }
+    if(staffSaved){ location.replace(staffView === "maintenance" ? "maintenance.html?v=1112b" : "office.html?v=1202s"); return; }
     var ownerSaved = ""; try{ ownerSaved = localStorage.getItem("phh-owner-code") || ""; }catch(e){}
     if(ownerSaved){ location.replace("owner.html"); return; }
     var saved = ""; try{ saved = localStorage.getItem(KEY) || ""; }catch(e){}
@@ -2772,7 +2778,8 @@ window.PHH_CHECKLIST = {
         box.appendChild(d); box.appendChild(back()); return;
       }
       if(!sp.open){ box.appendChild(el("p", "note", "This spring clean opens the day before it is booked. See you then.")); box.appendChild(back()); return; }
-      box.appendChild(photoSec("before", "Before photos", "Before you start, take a few photos of the property as it is now. At least one."));
+      var SPOTS = sp.photoSpots || [];
+      box.appendChild(photoSec("before", "Before photos", SPOTS.length ? "Before you start, take a few photos as it is now. If you can, use the same spots as the after photos below. At least one." : "Before you start, take a few photos of the property as it is now. At least one."));
       sp.checklist.forEach(function(sec){
         var el2 = el("section", "sec"); var h = el("div", "sechead"); h.appendChild(el("h2", "", sec.title));
         var cnt = el("span", "secount"); h.appendChild(cnt); el2.appendChild(h);
@@ -2787,7 +2794,7 @@ window.PHH_CHECKLIST = {
         });
         el2.appendChild(ul); el2.dataset.sec = sec.id; box.appendChild(el2);
       });
-      box.appendChild(photoSec("after", "After photos", "Once you're finished, take photos of the same areas. At least one."));
+      box.appendChild(photoSec("after", "After photos", SPOTS.length ? "Once you're finished, take a close-up photo of each spot below so the office can see the detail. Tap N/A if the property doesn't have it." : "Once you're finished, take photos of the same areas. At least one."));
       var ns = el("section", "sec"); ns.appendChild(el("div", "sechead")).appendChild(el("h2", "", "Anything to tell the office?"));
       var ta = el("textarea"); ta.id = "spnote"; ta.maxLength = 1000; ta.placeholder = "Optional. For example: air con filter was very dusty, shower curtain needs replacing"; ta.value = note;
       ta.style.cssText = "width:100%;min-height:90px;box-sizing:border-box;font:inherit;padding:10px;border-radius:10px;border:1px solid var(--line)";
@@ -2816,17 +2823,32 @@ window.PHH_CHECKLIST = {
     function tiles(kind, g){
       g = g || $("spg_" + kind); if(!g) return;
       g.innerHTML = "";
-      var list = photos[kind];
+      var list = photos[kind], SP2 = sp.photoSpots || [];
+      if(kind === "after" && SP2.length){
+        g.classList.add("spots");
+        SP2.forEach(function(o){
+          var w = el("div", "spspot" + (ticks[o.id] === "na" && !list[o.n - 1] ? " na" : ""));
+          w.appendChild(tile(kind, o.n, list[o.n - 1] || null, o.label));
+          if(!list[o.n - 1]){ var nb = el("button", "nab", ticks[o.id] === "na" ? "N/A (tap to undo)" : "N/A, not here"); nb.type = "button";
+            nb.addEventListener("click", function(){ if(ticks[o.id] === "na") delete ticks[o.id]; else ticks[o.id] = "na"; keep(); tiles("after"); upd(); }); w.appendChild(nb); }
+          g.appendChild(w);
+        });
+        var K = SP2.length, X = sp.extraPhotos || 0;
+        if(X){ g.appendChild(el("p", "spextra", "Anything else worth showing? Optional.")); var nx = 0;
+          for(var j = K; j < K + X; j++){ if(list[j]) g.appendChild(tile(kind, j + 1, list[j], "Extra photo")); else if(!nx) nx = j + 1; }
+          if(nx) g.appendChild(tile(kind, nx, null, "Extra photo")); }
+        return;
+      }
       list.forEach(function(x, i){ if(x) g.appendChild(tile(kind, i + 1, x)); });
       var next = 0; for(var i = 0; i < 12; i++){ if(!list[i]){ next = i + 1; break; } }
       if(next) g.appendChild(tile(kind, next, null));
     }
-    function tile(kind, n, x){
+    function tile(kind, n, x, label){
       var d = el("label", "ph" + (x ? " has" : " add")); d.dataset.id = kind + n;
       var inp = el("input"); inp.type = "file"; inp.accept = "image/*"; inp.setAttribute("capture", "environment");
       if(x && x.url){ var im = el("img"); im.src = x.url; im.alt = (kind === "before" ? "Before" : "After") + " photo " + n; d.appendChild(im); }
-      else d.appendChild(el("div", "shot", x ? "Sending..." : "+ " + (kind === "before" ? "Before" : "After") + " photo"));
-      var cap = el("div", "cap", (kind === "before" ? "Before " : "After ") + n);
+      else d.appendChild(el("div", "shot", x ? "Sending..." : (label ? "+ Take photo" : "+ " + (kind === "before" ? "Before" : "After") + " photo")));
+      var cap = el("div", "cap", label || ((kind === "before" ? "Before " : "After ") + n));
       if(x && x.stampedAt){ cap.appendChild(el("span", "stamp", fmt(new Date(x.stampedAt)) + "  (tap to retake)")); }
       if(x && x.error){ cap.appendChild(el("span", "flag", x.error)); }
       d.appendChild(cap); d.appendChild(inp);
@@ -2843,7 +2865,8 @@ window.PHH_CHECKLIST = {
           var c = document.createElement("canvas"); c.width = w; c.height = h; var g = c.getContext("2d"); g.drawImage(pic.src, 0, 0, w, h); pic.done();
           var now = new Date(), band = Math.max(36, Math.round(h * 0.07));
           g.fillStyle = "rgba(0,0,0,.62)"; g.fillRect(0, h - band, w, band); g.fillStyle = "#fff"; g.font = "bold " + Math.round(band * 0.38) + "px sans-serif"; g.textBaseline = "middle";
-          g.fillText((kind === "before" ? "Before " : "After ") + n + "  |  " + sp.property + "  |  " + fmt(now), Math.round(band * 0.3), h - band / 2);
+          var lab = kind === "after" ? ((sp.photoSpots || []).filter(function(o){ return o.n === n; })[0] || {}).label : ""; if(!lab && kind === "after" && (sp.photoSpots || []).length) lab = "Extra photo";
+          g.fillText((lab ? "After: " + lab : (kind === "before" ? "Before " : "After ") + n) + "  |  " + sp.property + "  |  " + fmt(now), Math.round(band * 0.3), h - band / 2);
           c.toBlob(function(blob){
             c.width = c.height = 0;
             var x = { url: URL.createObjectURL(blob), stampedAt: now.toISOString(), saved: false };
@@ -2877,7 +2900,9 @@ window.PHH_CHECKLIST = {
       var nb = photos.before.filter(function(x){ return x && x.saved; }).length, na = photos.after.filter(function(x){ return x && x.saved; }).length;
       $("spc_before").textContent = nb ? nb + " sent" : ""; $("spc_after").textContent = na ? na + " sent" : "";
       var bits = [];
-      if(!nb) bits.push("a before photo"); if(left) bits.push(left + " checklist item" + (left > 1 ? "s" : "")); if(!na) bits.push("an after photo");
+      var SP3 = sp.photoSpots || [], spotLeft = SP3.filter(function(o){ var x = photos.after[o.n - 1]; return ticks[o.id] !== "na" && !(x && x.saved); }).length;
+      if(!nb) bits.push("a before photo"); if(left) bits.push(left + " checklist item" + (left > 1 ? "s" : ""));
+      if(SP3.length){ if(spotLeft) bits.push(spotLeft + " after photo" + (spotLeft > 1 ? "s" : "")); } else if(!na) bits.push("an after photo");
       go.disabled = !!bits.length || busy > 0;
       var m = $("spmsg"); if(m && !/err/.test(m.className)) m.textContent = busy ? "Photos sending..." : (bits.length ? "Still to do: " + bits.join(", ") + "." : "All done. Tap Send when you're ready.");
     }

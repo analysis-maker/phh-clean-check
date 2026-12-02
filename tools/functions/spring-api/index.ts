@@ -13,7 +13,7 @@
 // counted against items it never had. A draft started before v2 went live (V2_FROM) keeps the 31-item list until it is sent.
 // 25 Nov 2026: properties being onboarded (no HomHero cleans yet) can be booked from qa_spring_props (HomHero area id + name).
 // 1 Dec 2026: after photos are named spots (Bella: windows, sills, fan tops, behind/under furniture, walls, skirting, drains, outside cobwebs...),
-// SPRING_PHOTO_SPOTS in checklist.ts. Each needs a photo or N/A (qa_extras.photo_na), plus up to 4 optional extra photos.
+// SPRING_PHOTO_SPOTS in checklist.ts. Each needs a photo or N/A (qa_extras.photo_na), plus up to 4 optional extra photos. LIVE 2 Dec (Ian: go live).
 // Routes (all POST, JSON):
 //   housekeeper {code}:        /spring-today -> {ok, springCleans[]}   today or tomorrow, once blocked (test rows straight away)
 //   housekeeper {code, id}:    /spring-open, /spring-upload-url {kind,n}, /spring-save-photo {kind,n,path,stampedAt}, /spring-submit {checklist, note}

@@ -1,0 +1,9 @@
+{
+  "slug": "today-api-staging",
+  "version": 6,
+  "verify_jwt": false,
+  "ezbr_sha256": "f0cc9e31bffa484226cdc90f85371f08d310d2864629ca84ecf00be8e5c7bdf9",
+  "source_sha256": "34462e491a61f2f42ac87fb9045474c2ddbfe4d06e23d74cd465cbd711dbe9f1",
+  "updated_at_ms": 1796184046098,
+  "saved": "2026-12-02T11:49+07 (before v7 deploy)"
+}

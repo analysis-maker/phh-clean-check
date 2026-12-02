@@ -12,6 +12,11 @@
 //   HomHero-only holdouts stay in the housekeepers task, with a pointer to the Needs attention bulk clear (no send from here).
 // v7 (2 Dec, Ian WR-17 / WR-18): summary counts for a copyable daily update (nothing sent), and lookFirst
 //   (ranked problem / low-review properties; names only, no guest names, codes or addresses). Not deployed until Ian says so.
+// v8 (2 Dec, Bella: "a draft message to send to housekeepers who miss their clean check and upload in HomHero ... send straight
+//   from app to slack"): a housekeeper in task 5 with cleans ticked in HomHero and no clean check (last 7 days, not messaged yet)
+//   gets a ready draft (item.msg). The office edits it, copies it and opens the housekeeper in Slack (qa_cleaner_codes.slack_id)
+//   to send it herself, so replies come to her. Still sends nothing: /nudge only logs (qa_hk_nudges) so those cleans drop off.
+//   POST /nudge {code, cleanerId, res[], action: copied|slack, text} -> {ok}
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
@@ -86,7 +91,7 @@ async function build(me: { name: string; role: string }) {
   const arrived = new Set(arr.map((a: any) => String(a.res)));
   const pend = await inList("qa_phone_pending", "res, completed_at, test", "res", yRes, (q) => q.not("completed_at", "is", null));
   const onPhone = new Set(pend.filter((p: any) => !p.test && !subOf.has(String(p.res))).map((p: any) => String(p.res)));
-  const { data: liveCodes } = await sb.from("qa_cleaner_codes").select("cleaner_id, cleaner_name, checks_from, first_seen_at").eq("active", true).is("team_of", null).not("checks_from", "is", null);
+  const { data: liveCodes } = await sb.from("qa_cleaner_codes").select("cleaner_id, cleaner_name, checks_from, first_seen_at, slack_id").eq("active", true).is("team_of", null).not("checks_from", "is", null);
   const pilotFrom = new Map((liveCodes ?? []).filter((k: any) => !/^TEST/i.test(String(k.cleaner_id))).map((k: any) => [String(k.cleaner_id), String(k.checks_from)]));
   const inPilot = (c: any) => c.cleaner_id && pilotFrom.has(String(c.cleaner_id)) && String(pilotFrom.get(String(c.cleaner_id))) <= String(c.clean_date);
   const propIds = [...new Set(yC.map((c) => String(c.property_id)).filter(Boolean))];
@@ -94,7 +99,8 @@ async function build(me: { name: string; role: string }) {
 
   // Needs attention cards on yesterday's cleans (same rules as attn-api).
   type Btn = { label: string; href: string; screen: string };
-  type Cand = { key: string; res?: string; pattern: string; type: number; pts: number; property: string; why: string; chips: string[]; arrival: boolean; since: number; buttons: { label: string; href: string; screen: string }[]; noSkip?: boolean; resList?: string[] };
+  type Cand = { key: string; res?: string; pattern: string; type: number; pts: number; property: string; why: string; chips: string[]; arrival: boolean; since: number; buttons: { label: string; href: string; screen: string }[]; noSkip?: boolean; resList?: string[]; msg?: Msg };
+  type Msg = { cleanerId: string; res: string[]; text: string; slack: string | null; first: string };
   const attn = new Map<string, { keys: string[]; kinds: string[]; c: any; s: any; a: any; note?: string; at: number }>();
   const addCard = (c: any, s: any, key: string, kind: string, at: number) => { const r = String(c.res); const x = attn.get(r) ?? { keys: [], kinds: [], c, s, a: null, at }; x.keys.push(key); x.kinds.push(kind); attn.set(r, x); return x; };
   for (const c of yC) {
@@ -214,11 +220,27 @@ async function build(me: { name: string; role: string }) {
     .filter((c: any) => !DEAD.has(c.hh_status) && !/not\s*required/i.test(c.hh_status || "") && !String(c.res || "").startsWith("TEST-") && !isTestName(c.property_name) && inPilot(c));
   const wkSub = new Set((await inList("qa_submissions", "res", "res", wkC.map((c: any) => String(c.res)), (q) => q.not("submitted_at", "is", null))).map((x: any) => String(x.res)));
   const dshort = (d: string) => new Date(d + "T12:00:00Z").toLocaleDateString("en-AU", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" });
+  // v8: cleans already covered by a draft the office copied or opened in Slack (never drafted twice).
+  const nudged = new Set<string>(((await sb.from("qa_hk_nudges").select("res").gte("day", addDays(T, -14))).data ?? []).flatMap((n: any) => (n.res ?? []).map(String)));
+  const firstOf = (n: string) => { const b = n.replace(/\s*\(.*\)\s*$/, "").trim(); const m = b.match(/^(\S+)\s*&\s*(\S+)/); return m ? m[1] + " & " + m[2] : b.split(/\s+/)[0] || "there"; };
+  const propShort = (n: string) => String(n || "").split(" - ")[0].trim();
+  const joinAnd = (a: string[]) => a.length <= 1 ? (a[0] ?? "") : a.slice(0, -1).join(", ") + " and " + a[a.length - 1];
+  const dnc = (d: string) => dshort(d).replace(",", "");
+  const draftFor = (first: string, list: any[], never: boolean) => {
+    const many = list.length > 1;
+    const byProp = new Map<string, string[]>(); for (const c of list) { const p = propShort(c.property_name); byProp.set(p, [...(byProp.get(p) ?? []), dnc(String(c.clean_date))]); }
+    const what = list.length > 3 ? `your last ${list.length} cleans (since ${dnc(String(list[0].clean_date))})` : joinAnd([...byProp].map(([p, ds]) => `${p} (${joinAnd(ds)})`));
+    return `Hi ${first}, thanks for getting ${what} done. It looks like ${many ? "they were" : "it was"} ticked off in HomHero, but the clean check${many ? "s" : ""} didn't come through in the Clean Check app. ` +
+      `When you can, please do your clean checks in the app (checklist and photos), as that's where we get the photos from now. ` +
+      (never ? `If you haven't been able to get into the app yet, your code is in the welcome email from Professional Holiday Homes, or just let me know and I'll send it again. ` : `If anything stopped it working, just let me know and we'll sort it out. `) + `Thanks so much!`;
+  };
   for (const k of codeRows) {
     const id = String(k.cleaner_id), name = hkName(k.cleaner_name), from = String(k.checks_from);
     const mine = wkC.filter((c: any) => String(c.cleaner_id) === id && String(c.clean_date) >= from);
     const checked = mine.filter((c: any) => wkSub.has(String(c.res))).length;
-    const hhOnly = mine.filter((c: any) => !wkSub.has(String(c.res)) && c.hh_cleaned_at && !onPhone.has(String(c.res))).length;
+    const hhList = mine.filter((c: any) => !wkSub.has(String(c.res)) && c.hh_cleaned_at && !onPhone.has(String(c.res))).sort((a: any, b: any) => String(a.clean_date).localeCompare(String(b.clean_date)));
+    const hhOnly = hhList.length;
+    const hhNew = hhList.filter((c: any) => !nudged.has(String(c.res)));
     const yMine = yC.filter((c: any) => String(c.cleaner_id) === id && inPilot(c));
     const yNo = yMine.filter((c: any) => !subOf.has(String(c.res)) && !onPhone.has(String(c.res)));
     const todayN = tC.filter((c: any) => String(c.cleaner_id) === id).length;
@@ -226,19 +248,22 @@ async function build(me: { name: string; role: string }) {
     const mixed = checked > 0 && hhOnly > 0;
     const struggling = isNew && !never && mine.length >= 2 && checked / mine.length < 0.7;
     const justStarted = from >= addDays(T, -3); // Ian 2 Dec: the newest batch is always listed so the first days get watched
-    if (!never && !mixed && !struggling && !yNo.length && !justStarted) continue;
+    if (!never && !mixed && !struggling && !yNo.length && !justStarted && !hhNew.length) continue;
     const parts: string[] = [], chips: string[] = [];
     if (never && startsToday) { parts.push(`Starts on Clean Check today and hasn't signed in yet${todayN ? ` (${todayN} clean${todayN === 1 ? "" : "s"} today)` : ""}.`); chips.push("Starts today"); }
     else if (never) { parts.push(`Started ${dshort(from)} but has never signed in.`); chips.push("Never signed in"); }
     if (struggling) { parts.push(`New (started ${dshort(from)}): ${checked} of ${mine.length} cleans checked so far.`); chips.push("New"); }
     if (mixed) { parts.push(`Last 7 days: ${checked} clean check${checked === 1 ? "" : "s"}, ${hhOnly} ticked in HomHero only. The bulk clear on Needs attention can close the HomHero-only ones. Nothing is sent from Today.`); chips.push("HomHero only"); }
+    if (hhOnly && !mixed) { parts.push(`Last 7 days: ${hhOnly} clean${hhOnly === 1 ? "" : "s"} ticked in HomHero with no clean check.`); chips.push("HomHero only"); }
     if (yNo.length && !never) parts.push(`${yNo.length} of ${yMine.length} cleans yesterday with no clean check.`);
+    if (hhOnly && !hhNew.length) chips.push("Messaged");
     if (justStarted && !never && !struggling) { parts.push(startsToday ? `Starts on Clean Check today and has signed in${todayN ? ` (${todayN} clean${todayN === 1 ? "" : "s"} today)` : ""}.` : `New batch (started ${dshort(from)}): ${checked} of ${mine.length} cleans checked so far.`); chips.push("New batch"); }
     const arr = yNo.some((c: any) => arrivalToday(c));
     cands.push({ key: "t5:" + id, pattern: never ? (startsToday ? "t5.starts_today" : "t5.never_signed_in") : struggling ? "t5.new_struggling" : mixed ? "t5.mixed" : yNo.length ? "t5.no_check" : "t5.new_batch", type: 5,
-      pts: (justStarted ? 50 : 0) + (never ? (startsToday && todayN ? 450 : 400) : 0) + (struggling ? 200 : 0) + (mixed ? 150 : 0) + Math.min(300, yNo.length * 100) + (arr ? 300 : 0), property: name,
+      pts: (justStarted ? 50 : 0) + (never ? (startsToday && todayN ? 450 : 400) : 0) + (struggling ? 200 : 0) + (mixed ? 150 : 0) + (hhNew.length ? 120 : 0) + Math.min(300, yNo.length * 100) + (arr ? 300 : 0), property: name,
       why: parts.join(" ") + (arr ? " One has guests arriving today." : ""), chips, arrival: arr, since: Date.parse(from + "T00:00:00+11:00"),
-      buttons: [{ label: "Open their cleans", href: `${base}?date=${yNo.length ? Yd : T}&tab=cleans&who=${encodeURIComponent(name)}`, screen: "cleans" }], resList: yNo.map((c: any) => String(c.res)) });
+      buttons: [{ label: "Open their cleans", href: `${base}?date=${yNo.length ? Yd : T}&tab=cleans&who=${encodeURIComponent(name)}`, screen: "cleans" }], resList: yNo.map((c: any) => String(c.res)),
+      msg: hhNew.length ? { cleanerId: id, res: hhNew.map((c: any) => String(c.res)), text: draftFor(firstOf(name), hhNew, never), slack: k.slack_id ? String(k.slack_id) : null, first: firstOf(name) } : undefined });
   }
 
   // Type 6 (Ian, Bella weekly catch-up 2 Dec): guest-facing risks for the week ahead. Read only, buttons open existing tabs.
@@ -332,7 +357,7 @@ async function build(me: { name: string; role: string }) {
     const key = "t" + t + ":all", hs = hiddenState(key), arrival = its.some((c) => c.arrival);
     return { key, type: t, label: LBL5[t], title: TASKS[t].title, todo: TASKS[t].todo, button: TASKS[t].button, pattern: "task" + t,
       count: its.length, arrival, score: its.length ? its[0].score : 0, hidden: hs, noSkip: arrival && hm >= 13 * 60,
-      items: its.slice(0, 12).map((c) => ({ key: c.key, pattern: c.pattern, type: c.type, property: c.property, why: c.why, chips: c.chips, arrival: c.arrival, buttons: c.buttons, button: c.buttons[0], noSkip: !!c.noSkip, decision: decLatest.get(c.key) || null })),
+      items: its.slice(0, 12).map((c) => ({ key: c.key, pattern: c.pattern, type: c.type, property: c.property, why: c.why, chips: c.chips, arrival: c.arrival, buttons: c.buttons, button: c.buttons[0], noSkip: !!c.noSkip, decision: decLatest.get(c.key) || null, msg: c.msg ?? null })),
       more: Math.max(0, its.length - 12) };
   }).sort((a, b) => Number(!!a.hidden) - Number(!!b.hidden) || Number(b.count > 0) - Number(a.count > 0) || b.score - a.score || a.type - b.type)
     .map((t, i) => ({ ...t, rank: i + 1 }));
@@ -411,6 +436,15 @@ Deno.serve(async (req) => {
   try {
     if (route === "login") return json({ ok: true, name: me.name, role: me.role });
     if (route === "list") return json(await build(me));
+    if (route === "nudge") {
+      const cleanerId = String(body.cleanerId ?? "").slice(0, 20), action = String(body.action ?? "");
+      const res = (Array.isArray(body.res) ? body.res : []).map(String).filter((r: string) => /^[\w-]{1,20}$/.test(r) && !r.startsWith("TEST-")).slice(0, 20);
+      if (!/^\w{1,20}$/.test(cleanerId) || !["copied", "slack"].includes(action) || !res.length) return json({ error: "Bad request." }, 400);
+      const { data: k } = await sb.from("qa_cleaner_codes").select("cleaner_id").eq("cleaner_id", cleanerId).is("member_name", null).maybeSingle();
+      if (!k) return json({ error: "Bad request." }, 400);
+      const { error } = await sb.from("qa_hk_nudges").insert({ day: sydDate(Date.now()), cleaner_id: cleanerId, res, who: me.name, action, text: String(body.text ?? "").slice(0, 2000) || null });
+      return error ? json({ error: "Could not save." }, 500) : json({ ok: true });
+    }
     if (route === "act") {
       const logActs = ["opened", "skipped", "snoozed", "reason"];
       const decActs = ["approve", "edit", "suggest", "undo"];

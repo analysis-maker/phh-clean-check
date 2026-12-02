@@ -11,7 +11,13 @@
   "use strict";
   var API = "https://rxhpnowszmetjxbwylil" + ".supabase.co/functions/v1/today-api-staging";
   var TZ = "Australia/Sydney";
-  var CSS = ".td-head{background:#fff;border:1px solid #e1e5e7;border-radius:6px;padding:14px 16px;margin-bottom:14px}" +
+  /* 2 Dec (Bella): a housekeeper with cleans ticked in HomHero and no clean check gets a draft message. The office checks it,
+     copies it and opens the housekeeper in Slack to send it herself (nothing is sent from here; the copy is logged). */
+  var CSS = ".td-msgbtn{background:none;border:1px solid #23807a;color:#23807a;border-radius:5px;padding:3px 9px;font:inherit;font-size:12.5px;font-weight:500;cursor:pointer;margin-top:6px}" +
+    ".td-msg{margin-top:8px;background:#f6f8f8;border:1px solid #e1e5e7;border-radius:6px;padding:10px}" +
+    ".td-msg textarea{width:100%;box-sizing:border-box;min-height:110px;font:inherit;font-size:13px;padding:8px;border:1px solid #d5dbde;border-radius:5px;resize:vertical}" +
+    ".td-msg .r{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px}.td-msg .n{font-size:12px;color:#5d6b73}.td-msg .ok{font-size:12.5px;color:#2f7d4f;font-weight:500}" +
+    ".td-head{background:#fff;border:1px solid #e1e5e7;border-radius:6px;padding:14px 16px;margin-bottom:14px}" +
     ".td-head h2{font-size:18px;margin:0;display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;text-transform:none;letter-spacing:0;color:#26323a}" +
     ".td-head h2 .t{font-size:13px;color:#5d6b73;font-weight:400;margin-left:auto}" +
     ".td-head p{margin:4px 0 0;color:#5d6b73;font-size:13px}" +
@@ -138,6 +144,34 @@
       if(undoTask){ var u = el("button", "", "Undo"); u.type = "button"; u.addEventListener("click", function(){ toastEl.hidden = true; act(undoTask, "undo").then(refresh); }); toastEl.appendChild(u); }
       toastEl.hidden = false; clearTimeout(toast._t); toast._t = setTimeout(function(){ if(toastEl) toastEl.hidden = true; }, 12000); }
 
+    function copyText(text, ta){
+      if(navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text).then(function(){ return true; }, function(){ return legacy(); });
+      return Promise.resolve(legacy());
+      function legacy(){ try { ta.focus(); ta.select(); return document.execCommand("copy"); } catch(e){ return false; } }
+    }
+    function msgBox(m){
+      var wrap = el("div"), b = el("button", "td-msgbtn", "Draft message to " + m.first); b.type = "button"; wrap.appendChild(b);
+      var box = el("div", "td-msg"); box.hidden = true;
+      var ta = el("textarea"); ta.value = m.text; ta.maxLength = 2000; box.appendChild(ta);
+      var r = el("div", "r");
+      var go1 = el("button", "td-btn", m.slack ? "Copy and open Slack" : "Copy message"); go1.type = "button"; r.appendChild(go1);
+      var go2 = null; if(m.slack){ go2 = el("button", "td-btn ghost", "Copy only"); go2.type = "button"; r.appendChild(go2); }
+      r.appendChild(el("span", "n", m.slack ? "Opens their Slack profile: tap Message, paste and send." : "Not on our Slack. Paste it into a text or email."));
+      box.appendChild(r); wrap.appendChild(box);
+      b.addEventListener("click", function(){ box.hidden = !box.hidden; if(!box.hidden) ta.focus(); });
+      function done(openSlack){
+        var text = ta.value.trim(); if(!text) return;
+        var win = openSlack ? window.open("https://profhh.slack.com/team/" + encodeURIComponent(m.slack), "_blank", "noopener") : null;
+        copyText(text, ta).then(function(ok){
+          post("nudge", { cleanerId: m.cleanerId, res: m.res, action: openSlack ? "slack" : "copied", text: text }).catch(function(){});
+          r.innerHTML = ""; r.appendChild(el("span", "ok", (ok ? "Copied. " : "Select the text and copy it. ") + (openSlack ? (win ? "Paste it into their Slack message and send." : "Open Slack and paste it to " + m.first + ".") : "Paste it into a text or email to " + m.first + ".")));
+          b.textContent = "Message drafted for " + m.first; b.disabled = true;
+        });
+      }
+      go1.addEventListener("click", function(){ done(!!m.slack); });
+      if(go2) go2.addEventListener("click", function(){ done(false); });
+      return wrap;
+    }
     function taskCard(t){
       var c = el("div", "td-task" + (t.arrival ? " arr" : "")); c.appendChild(el("div", "td-n", String(t.rank)));
       var b = el("div", "td-b"), top = el("div", "td-top");
@@ -148,6 +182,7 @@
       t.items.forEach(function(it){
         var li = el("li"), x = el("div", "x"); x.appendChild(el("div", "p", it.property)); x.appendChild(el("div", "w", it.why));
         (it.chips || []).forEach(function(ch){ x.appendChild(el("span", "td-chip" + (/Arrival today/.test(ch) ? " a" : ""), ch)); });
+        if(it.msg) x.appendChild(msgBox(it.msg));
         li.appendChild(x);
         if(it.button){ var a = el("a", "", it.button.label); a.href = it.button.href;
           a.addEventListener("click", function(e){ e.preventDefault(); go({ key: it.key, pattern: it.pattern, type: it.type || t.type, rank: t.rank, score: t.score }, it.button.href, it.button.screen); }); li.appendChild(a); }

@@ -47,6 +47,7 @@ body{background:var(--bg);color:var(--ink);font:400 14px/1.45 var(--font)}
 .bar button{background:transparent;border:1px solid rgba(255,255,255,.7);color:#fff;border-radius:4px;padding:4px 10px;font:inherit;cursor:pointer}
 nav.tabs{background:#fff;border-bottom:1px solid var(--line);display:flex;gap:2px;overflow-x:auto;padding:0 12px;position:sticky;top:46px;z-index:4}
 nav.tabs button{background:none;border:0;border-bottom:3px solid transparent;padding:11px 12px 9px;font:inherit;font-weight:500;color:var(--muted);cursor:pointer;white-space:nowrap}
+nav.tabs a{background:none;border:0;border-bottom:3px solid transparent;padding:11px 12px 9px;font:inherit;font-weight:500;color:var(--muted);cursor:pointer;white-space:nowrap;text-decoration:none;display:inline-block}
 nav.tabs button[aria-selected="true"]{color:var(--teal-ink);border-bottom-color:var(--teal)}
 nav.tabs .n{background:var(--red);color:#fff;border-radius:9px;font-size:11px;padding:0 6px;margin-left:5px}
 main{max-width:1180px;margin:0 auto;padding:16px}
@@ -141,6 +142,7 @@ textarea.draft{width:100%;min-height:300px;font:13.5px/1.5 var(--font);padding:1
   <div class="me" id="me" hidden><span id="mename"></span><span id="updated" class="small"></span><button type="button" id="refresh">Refresh</button><button type="button" id="signout">Sign out</button></div>
 </header>
 <nav class="tabs" id="tabs" role="tablist" hidden>
+  <a href="today.html">Today</a>
   <button role="tab" data-t="overview" aria-selected="true">Overview</button>
   <button role="tab" data-t="resourcing" aria-selected="false">Resourcing<span class="n" id="n_res" hidden></span></button>
   <button role="tab" data-t="coach" aria-selected="false">Coaching</button>
@@ -170,6 +172,7 @@ textarea.draft{width:100%;min-height:300px;font:13.5px/1.5 var(--font);padding:1
     <p id="loading" class="muted">Loading...</p>
     <div id="body" hidden>
       <h2>Today's actions</h2>
+      <p class="note" style="margin:0 0 8px"><a class="go" href="today.html">Open Today / Top 5</a> — the five most urgent things for this morning. Staging only; nothing on that page sends a message.</p>
       <div class="panel"><ul class="acts" id="acts"></ul></div>
       <h2>At a glance</h2>
       <div class="grid g6" id="tiles"></div>

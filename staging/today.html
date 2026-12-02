@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en-AU"><head><meta charset="utf-8"><meta name="phh-build" content="20261202010000">
+<html lang="en-AU"><head><meta charset="utf-8"><meta name="phh-build" content="20261202034000">
 <script>
 /* Staging only runs on github.io (the WordPress plugin can't reach the staging functions). */
 (function(){ try{ var h = location.hostname; if(/(^|\.)professionalholidayhomes\.com\.au$/.test(h) && location.pathname.indexOf("/checkcleaning-staging") === 0){
@@ -15,11 +15,13 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap" rel="stylesheet">
 <title>Today</title>
-<!-- 2 Dec 2026 (Ian: "build it"). STAGING ONLY. The daily Top 5: yesterday's problems plus today's cleans with no
-     housekeeper where guests arrive today. Opens for the manager code (Ian) and office codes allowed in
-     qa_app_config.today_staff (Bella) plus admin office codes. Backed by today-api-staging.
-     Nothing on this page sends a message, closes a card or changes HomHero. Buttons open the existing screens;
-     Skip / Snooze / "Why not urgent?" are only logged. -->
+<!-- 2 Dec 2026 (Ian: "build it"), updated after the 2 Dec weekly review with Bella. STAGING ONLY.
+     The daily Top 5. Intended types (API may not return all of these yet): yesterday's low scores,
+     blurry or missing photos, photos of a screen or printed photo, arrivals today with no housekeeper,
+     HomHero-only cleans, listing-risk follow-ups, and consumable reminders that are due.
+     Skip / Snooze / "Why not urgent?" are logged so the list can learn. Nothing on this page sends a
+     message, closes a card or changes HomHero. Buttons open the existing screens.
+     Linked as a tab from staging office.html and manager.html. Backed by today-api-staging. -->
 <style>
 :root{ color-scheme:light; --teal:#5bbfb5; --teal-ink:#23807a; --teal-soft:#e6f5f3; --bg:#f4f5f5; --panel:#fff; --ink:#26323a; --muted:#5d6b73; --faint:#8b979e;
   --line:#e1e5e7; --line-2:#eef1f2; --red:#c2412f; --red-soft:#fbeae7; --amber:#8a5a00; --amber-soft:#fff4d6; --info:#1f6f9a; --info-soft:#e5f1f8; --font:"Roboto","Helvetica Neue",Arial,sans-serif; }
@@ -102,6 +104,7 @@ h2 button{margin-left:auto}
     <p id="hthree"></p>
     <p id="hyest"></p>
     <p id="hfresh"></p>
+    <p id="hkinds" style="margin:8px 0 0;color:var(--muted);font-size:12px">Looks for yesterday's low scores, screen or printed photos, missing or blurry photos, arrivals today with no housekeeper, HomHero-only cleans, listing-risk follow-ups, and consumable reminders that are due. The first five show here. Skip and "Why not urgent?" are logged so the list can learn.</p>
     <div class="stale" id="stale" hidden></div>
   </div>
   <h2>Top 5 right now <button type="button" class="btn ghost" id="refresh">Refresh</button></h2>
@@ -135,9 +138,11 @@ h2 button{margin-left:auto}
     t.hidden = false; clearTimeout(toast._t); toast._t = setTimeout(function(){ t.hidden = true; }, 12000); }
 
   function card(it){
+    var TYPE_HINT = { low_score:"Yesterday's low score", screen_photo:"Photo of a screen or printed photo", blurry:"Blurry photos", missing_photos:"Missing photos", unassigned:"No housekeeper, arrival today", homhero_holdout:"Still only on HomHero", consumable:"Consumable reminder due", platform_risk:"Listing at risk" };
     var c = el("div", "card" + (it.arrival ? " arr" : "")); c.appendChild(el("div", "n", String(it.rank)));
-    var b = el("div", "b"), top = el("div", "top"); top.appendChild(el("span", "lbl", it.label)); top.appendChild(el("span", "prop", it.property)); b.appendChild(top);
+    var b = el("div", "b"), top = el("div", "top"); top.appendChild(el("span", "lbl", it.label || TYPE_HINT[it.type] || TYPE_HINT[it.pattern] || it.type || "Today")); top.appendChild(el("span", "prop", it.property)); b.appendChild(top);
     b.appendChild(el("div", "why", it.why));
+    if(it.draft){ var dr = el("div", "why"); dr.style.fontStyle = "italic"; dr.textContent = "Draft (not sent from this page): " + it.draft; b.appendChild(dr); }
     var ch = el("div", "chips"); (it.chips || []).forEach(function(x){ ch.appendChild(el("span", "chip" + (/Arrival today/.test(x) ? " a" : ""), x)); }); b.appendChild(ch);
     var row = el("div", "row");
     (it.buttons || []).forEach(function(bt, i){ var a = el("a", "btn" + (i ? " ghost" : ""), bt.label); a.href = bt.href;
@@ -162,7 +167,7 @@ h2 button{margin-left:auto}
     $("hfresh").textContent = "Clean check data: live  |  HomHero clean list: " + (d.freshness.lastSync ? "synced " + hm(d.freshness.lastSync) : "not synced yet");
     $("stale").hidden = !d.freshness.stale; if(d.freshness.stale) $("stale").textContent = "HomHero clean list last synced " + hm(d.freshness.lastSync) + ". Today's assignments may be out of date.";
     var L = $("list"); L.innerHTML = ""; ITEMS = d.items;
-    if(!d.items.length) L.appendChild(el("div", "empty", "Nothing urgent from yesterday. Today's cleans with guests arriving all have a housekeeper."));
+    if(!d.items.length) L.appendChild(el("div", "empty", "Nothing in the Top 5 right now. Attention, consumables, scores and cover are still on Office."));
     d.items.forEach(function(it){ L.appendChild(card(it)); });
     var al = $("also"); al.innerHTML = ""; al.hidden = !d.also;
     if(d.also){ var a = el("a", "", d.also.text); a.href = d.also.href; al.appendChild(a); }

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en-AU"><head><meta charset="utf-8"><meta name="phh-build" content="20261202034000">
+<html lang="en-AU"><head><meta charset="utf-8"><meta name="phh-build" content="20261202044500">
 <script>
 /* Staging only runs on github.io (the WordPress plugin can't reach the staging functions). */
 (function(){ try{ var h = location.hostname; if(/(^|\.)professionalholidayhomes\.com\.au$/.test(h) && location.pathname.indexOf("/checkcleaning-staging") === 0){
@@ -71,6 +71,12 @@ h2 button{margin-left:auto}
 #signin input{width:100%;font:inherit;font-size:22px;letter-spacing:.2em;padding:10px;border:1px solid var(--line);border-radius:6px;margin:10px 0}
 .foot{color:var(--faint);font-size:12px;margin:24px 0 8px}
 @media (max-width:560px){ .quiet{margin-left:0;width:100%} }
+.drf{margin-top:10px;border-top:1px dashed var(--line);padding-top:8px}
+.drf .dt{font-size:12px;color:var(--muted);margin:0 0 4px}
+.drf .tx{background:var(--teal-soft);border-radius:6px;padding:8px 10px;font-size:13px;white-space:pre-wrap}
+.drf textarea,.drf input{width:100%;font:inherit;border:1px solid var(--line);border-radius:4px;padding:6px 8px;margin-top:6px}
+.drf .r{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;align-items:center}
+.drf .st{font-size:12px;color:var(--teal-ink);font-weight:500}
 </style>
 <script>
 /* Self-update: if this copy is older than the live page, reopen it fresh (same as the other staging pages). */
@@ -112,7 +118,7 @@ h2 button{margin-left:auto}
   <div id="list"><p style="color:var(--muted)">Loading...</p></div>
   <div class="also" id="also" hidden></div>
   <p class="grey" id="stuck" hidden></p>
-  <p class="foot">Staging only. Buttons open the existing screens. Nothing here sends a message, closes a card or changes HomHero.</p>
+  <p class="foot">Staging only. Approve / Edit / Suggest only record a decision on this device. Buttons open the existing screens. Nothing here sends a message, closes a card or changes HomHero.</p>
 </main>
 
 <script>
@@ -137,12 +143,41 @@ h2 button{margin-left:auto}
     if(undoIt){ var u = el("button", "", "Undo"); u.type = "button"; u.addEventListener("click", function(){ t.hidden = true; act(undoIt, "undo").then(load); }); t.appendChild(u); }
     t.hidden = false; clearTimeout(toast._t); toast._t = setTimeout(function(){ t.hidden = true; }, 12000); }
 
+  /* Approve / Edit / Suggest (2 Dec 2026, Ian). STAGING ONLY. A decision is only RECORDED, on this device (localStorage).
+     Nothing is sent to a housekeeper, owner or HomHero from this page. Consumable items are for Bella only. */
+  var PRESET = { low_score:"Thanks for yesterday's clean. One room's photos need another look. Could you check them and tell us if anything was missed?", screen_photo:"Quick check: one photo looked like a photo of a screen or a print. If the app had trouble uploading, tell us and we will fix it. No blame.", blurry:"Some photos were blurry. Could you retake them next time with the phone held steady?", missing_photos:"Some photos are missing from the clean check. Could you add them while you are on site next time?", unassigned:"A clean today has no housekeeper yet. Pick one, or ask for cover.", homhero_holdout:"Reminder: please finish your clean check in the Clean Check app when you can.", consumable:"Consumables top-up is due for this property. Reminder for the office to arrange.", platform_risk:"This listing is close to a platform warning. Please check the last clean and any open issues." };
+  var DKEY = "phh-today-decisions";
+  function dstore(){ try{ return JSON.parse(localStorage.getItem(DKEY) || "{}"); }catch(e){ return {}; } }
+  function dsave(o){ try{ localStorage.setItem(DKEY, JSON.stringify(o)); }catch(e){} }
+  function dkey(it){ return ($("hdate").getAttribute("data-d") || "") + "|" + (it.key || it.property); }
+  function drafts(it, b){
+    var base = it.draft || PRESET[it.type] || PRESET[it.pattern] || "Please review this one and say if anything is blocking it.";
+    var box = el("div", "drf"), k = dkey(it), cur = dstore()[k];
+    box.appendChild(el("p", "dt", it.type === "consumable" ? "Suggested note (for Bella only; not sent to anyone)" : "Suggested note (not sent from this page)"));
+    var tx = el("div", "tx", cur && cur.text ? cur.text : base); box.appendChild(tx);
+    function labelOf(kind){ return ({ approve:"Approved", edit:"Edited and approved", suggest:"Change suggested" })[kind] + ". Recorded on this device on staging. Nothing was sent."; }
+    var st = el("span", "st", cur ? labelOf(cur.kind) : "");
+    var row = el("div", "r"), ap = el("button", "btn", "Approve"), ed = el("button", "btn ghost", "Edit"), su = el("button", "btn ghost", "Suggest"), undo = el("button", "btn ghost", "Undo");
+    [ap, ed, su, undo].forEach(function(x){ x.type = "button"; }); undo.hidden = !cur;
+    function rec(kind, text){ var o = dstore(); o[k] = { kind: kind, text: text, at: new Date().toISOString() }; dsave(o); tx.textContent = text; st.textContent = labelOf(kind); undo.hidden = false; }
+    var ta = el("textarea"); ta.rows = 3; ta.maxLength = 400; ta.hidden = true; ta.setAttribute("aria-label", "Edit the note");
+    var si = el("input"); si.maxLength = 200; si.hidden = true; si.placeholder = "What should change? One line"; si.setAttribute("aria-label", "Suggestion");
+    var go = el("button", "btn", "Save"); go.type = "button"; go.hidden = true; var mode = "";
+    function closeEd(){ ta.hidden = si.hidden = go.hidden = true; }
+    ap.addEventListener("click", function(){ rec("approve", tx.textContent); closeEd(); });
+    ed.addEventListener("click", function(){ mode = "edit"; ta.value = tx.textContent; ta.hidden = false; si.hidden = true; go.hidden = false; ta.focus(); });
+    su.addEventListener("click", function(){ mode = "suggest"; si.value = ""; si.hidden = false; ta.hidden = true; go.hidden = false; si.focus(); });
+    go.addEventListener("click", function(){ if(mode === "edit" && ta.value.trim()) rec("edit", ta.value.trim()); else if(mode === "suggest" && si.value.trim()) rec("suggest", tx.textContent + "\n[Suggestion: " + si.value.trim() + "]"); else return; closeEd(); });
+    undo.addEventListener("click", function(){ var o = dstore(); delete o[k]; dsave(o); tx.textContent = base; st.textContent = ""; undo.hidden = true; });
+    row.appendChild(ap); row.appendChild(ed); row.appendChild(su); row.appendChild(undo); row.appendChild(st);
+    box.appendChild(row); box.appendChild(ta); box.appendChild(si); box.appendChild(go); b.appendChild(box);
+  }
+
   function card(it){
     var TYPE_HINT = { low_score:"Yesterday's low score", screen_photo:"Photo of a screen or printed photo", blurry:"Blurry photos", missing_photos:"Missing photos", unassigned:"No housekeeper, arrival today", homhero_holdout:"Still only on HomHero", consumable:"Consumable reminder due", platform_risk:"Listing at risk" };
     var c = el("div", "card" + (it.arrival ? " arr" : "")); c.appendChild(el("div", "n", String(it.rank)));
     var b = el("div", "b"), top = el("div", "top"); top.appendChild(el("span", "lbl", it.label || TYPE_HINT[it.type] || TYPE_HINT[it.pattern] || it.type || "Today")); top.appendChild(el("span", "prop", it.property)); b.appendChild(top);
     b.appendChild(el("div", "why", it.why));
-    if(it.draft){ var dr = el("div", "why"); dr.style.fontStyle = "italic"; dr.textContent = "Draft (not sent from this page): " + it.draft; b.appendChild(dr); }
     var ch = el("div", "chips"); (it.chips || []).forEach(function(x){ ch.appendChild(el("span", "chip" + (/Arrival today/.test(x) ? " a" : ""), x)); }); b.appendChild(ch);
     var row = el("div", "row");
     (it.buttons || []).forEach(function(bt, i){ var a = el("a", "btn" + (i ? " ghost" : ""), bt.label); a.href = bt.href;
@@ -154,6 +189,7 @@ h2 button{margin-left:auto}
     var wy = el("button", "", "Why not urgent?"); wy.type = "button"; q.appendChild(wy); row.appendChild(q); b.appendChild(row);
     var rs = el("div", "reason"); rs.hidden = true; var inp = el("input"); inp.maxLength = 300; inp.placeholder = "One line, e.g. already sorted by phone"; var sv = el("button", "btn ghost", "Save"); sv.type = "button";
     rs.appendChild(inp); rs.appendChild(sv); b.appendChild(rs);
+    drafts(it, b);
     wy.addEventListener("click", function(){ rs.hidden = !rs.hidden; if(!rs.hidden) inp.focus(); });
     sv.addEventListener("click", function(){ if(!inp.value.trim()) return; sv.disabled = true; act(it, "reason", { reason: inp.value }).then(function(){ rs.hidden = true; inp.value = ""; toast("Thanks, noted."); }).catch(function(e){ sv.disabled = false; toast(e.message); }); });
     c.appendChild(b); return c;
@@ -161,7 +197,7 @@ h2 button{margin-left:auto}
 
   function render(d){
     $("mename").textContent = d.name; $("back").href = d.role === "manager" ? "manager.html" : "office.html"; $("back").textContent = d.role === "manager" ? "Manager" : "Office";
-    $("hdate").textContent = dlong(d.today); $("htime").textContent = "Sydney " + hm(d.now);
+    $("hdate").setAttribute("data-d", d.today); $("hdate").textContent = dlong(d.today); $("htime").textContent = "Sydney " + hm(d.now);
     $("hthree").textContent = "3pm standard: " + hrs(d.toThreePm);
     $("hyest").textContent = "Yesterday's work: " + d.summary.yesterdayCleans + " cleans, " + d.summary.yesterdayChecked + " clean checks";
     $("hfresh").textContent = "Clean check data: live  |  HomHero clean list: " + (d.freshness.lastSync ? "synced " + hm(d.freshness.lastSync) : "not synced yet");

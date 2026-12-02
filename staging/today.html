@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en-AU"><head><meta charset="utf-8"><meta name="phh-build" content="20261202010000">
+<html lang="en-AU"><head><meta charset="utf-8"><meta name="phh-build" content="20261202005040">
 <script>
 /* Staging only runs on github.io (the WordPress plugin can't reach the staging functions). */
 (function(){ try{ var h = location.hostname; if(/(^|\.)professionalholidayhomes\.com\.au$/.test(h) && location.pathname.indexOf("/checkcleaning-staging") === 0){
@@ -71,14 +71,32 @@ h2 button{margin-left:auto}
 @media (max-width:560px){ .quiet{margin-left:0;width:100%} }
 </style>
 <script>
-/* Self-update: if this copy is older than the live page, reopen it fresh (same as the other staging pages). */
-(function(){ try{ var me = document.querySelector('meta[name="phh-build"]'); if(!me || !window.fetch) return; var b = me.getAttribute("content"), busy = false, last = 0;
-  function check(){ if(busy || Date.now() - last < 20000) return; busy = true; last = Date.now(); var sep = location.search ? "&" : "?";
-    fetch(location.pathname + location.search + sep + "_chk=" + Date.now(), { cache: "no-store", credentials: "same-origin" }).then(function(r){ return r.ok ? r.text() : ""; }).then(function(t){ busy = false;
-      var m = /name="phh-build" content="([0-9]+)"/.exec(t || ""); if(!m || m[1] <= b) return; var key = "phh-upd-" + m[1]; try{ if(sessionStorage.getItem(key)) return; sessionStorage.setItem(key, "1"); }catch(x){}
-      var q = (location.search || "").replace(/([?&])_v=[^&]*&?/, "$1").replace(/[?&]$/, ""); location.replace(location.pathname + q + (q ? "&" : "?") + "_v=" + m[1] + location.hash); }).catch(function(){ busy = false; }); }
-  check(); document.addEventListener("visibilitychange", function(){ if(document.visibilityState === "visible") check(); }); window.addEventListener("focus", check);
-}catch(e){} })();
+/* Self-update (tools/bump_build.py): if this copy is older than the live page, reopen it fresh.
+   Runs on open, whenever the app comes back to the front (iPhone keeps Home Screen apps suspended), and every 10 minutes. */
+(function(){
+  try{
+    var me = document.querySelector('meta[name="phh-build"]'); if(!me || !window.fetch) return;
+    var b = me.getAttribute("content"), busy = false, last = 0;
+    function check(){
+      if(busy || Date.now() - last < 20000) return; busy = true; last = Date.now();
+      var sep = location.search ? "&" : "?";
+      fetch(location.pathname + location.search + sep + "_chk=" + Date.now(), { cache: "no-store", credentials: "same-origin" })
+        .then(function(r){ return r.ok ? r.text() : ""; })
+        .then(function(t){
+          busy = false;
+          var m = /name="phh-build" content="([0-9]+)"/.exec(t || ""); if(!m || m[1] <= b) return;
+          var key = "phh-upd-" + m[1]; try{ if(sessionStorage.getItem(key)) return; sessionStorage.setItem(key, "1"); }catch(x){}
+          var q = (location.search || "").replace(/([?&])_v=[^&]*&?/, "$1").replace(/[?&]$/, "");
+          location.replace(location.pathname + q + (q ? "&" : "?") + "_v=" + m[1] + location.hash);
+        }).catch(function(){ busy = false; });
+    }
+    check();
+    document.addEventListener("visibilitychange", function(){ if(document.visibilityState === "visible") check(); });
+    window.addEventListener("pageshow", function(e){ if(e.persisted) check(); });
+    window.addEventListener("focus", check);
+    setInterval(function(){ if(document.visibilityState === "visible") check(); }, 600000);
+  }catch(e){}
+})();
 </script>
 </head>
 <body>

@@ -7,7 +7,7 @@
   var f = location.pathname.replace(/^\/checkcleaning-staging\/?/, "") || "index.html";
   location.replace("https://analysis-maker" + ".github.io/phh-clean-check/staging/" + f + location.search + location.hash); } }catch(e){} })();
 </script>
-<meta name="phh-build" content="20261201030606"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="phh-build" content="20261202005040"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <meta name="referrer" content="no-referrer">
 <link rel="manifest" href="manifest.webmanifest">
@@ -556,7 +556,7 @@ html,body{overflow-x:clip}
 <header class="bar">
   <div class="brand"><img src="icon-180.png" alt="" width="24" height="24">Clean Check</div>
   <div class="section" id="sectionTitle">Cleaning</div>
-  <div class="me" id="me"><span id="mename"></span><a href="maintenance.html?v=1108b4" style="color:var(--teal-ink);font-weight:500;text-decoration:none">Maintenance</a><a href="admin.html?v=1102t" id="toAdmin" hidden style="color:var(--teal-ink);font-weight:500;text-decoration:none">Admin<span class="adn" id="adminN" hidden></span></a><button type="button" id="signout">Sign out</button></div>
+  <div class="me" id="me"><span id="mename"></span><a href="today.html" id="toToday" hidden style="color:var(--teal-ink);font-weight:700;text-decoration:none">Today</a><a href="maintenance.html?v=1108b4" style="color:var(--teal-ink);font-weight:500;text-decoration:none">Maintenance</a><a href="admin.html?v=1102t" id="toAdmin" hidden style="color:var(--teal-ink);font-weight:500;text-decoration:none">Admin<span class="adn" id="adminN" hidden></span></a><button type="button" id="signout">Sign out</button></div>
 </header>
 <nav class="tabs" role="tablist" aria-label="Views">
   <button class="tab" role="tab" data-tab="cleans" aria-selected="true">Cleans</button>
@@ -1170,6 +1170,10 @@ html,body{overflow-x:clip}
     setInterval(count, 60000);
     document.addEventListener("visibilitychange", function(){ if(document.visibilityState === "visible") count(); });
   })();
+
+  /* 2 Dec 2026 (Ian): "Today" link (daily Top 5) for the codes the Today function accepts (Bella and admin codes). */
+  (function(){ if(!CODE) return; fetch("https://rxhpnowszmetjxbwylil" + ".supabase.co/functions/v1/today-api-staging/login", { method:"POST", headers:{ "content-type":"application/json" }, body: JSON.stringify({ code: CODE }) })
+    .then(function(r){ if(r.ok){ var a = $("toToday"); if(a) a.hidden = false; } }).catch(function(){}); })();
 
   /* 26 Nov 2026 (Bella): a refresh or back/forward starts on today. A link to a day (Ask PHH, report links) keeps its ?date=. */
   var navType = ""; try{ var ne = performance.getEntriesByType("navigation")[0]; navType = ne ? ne.type : ""; }catch(e){}

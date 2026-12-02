@@ -1,0 +1,256 @@
+// PHH Clean Check - today-api-staging (2 Dec 2026, Ian: "build it"). STAGING ONLY.
+// Backs staging/today.html: the daily Top 5 for the housekeeping manager (Ian, manager code) and Bella (office code).
+// Scope (Ian, 2 Dec): yesterday's problems, plus today's cleans with no housekeeper where guests arrive today.
+// Who: codes in qa_app_config.manager_codes, admin office codes, and office codes listed in qa_app_config.today_staff.
+// NOTHING here sends a message, closes a Needs attention card, changes HomHero or acts on its own. /act only logs
+// (qa_today_log) so Skip and Snooze work and later ranking can learn from it. No guest names, codes or addresses returned.
+//   POST /list {code}  -> {ok, name, role, today, yesterday, now, toThreePm, freshness, summary, items[<=5], also, stuck}
+//   POST /act  {code, key, pattern, type, rank, score, action: opened|skipped|snoozed|reason|undo, reason?, next?} -> {ok}
+import { createClient } from "jsr:@supabase/supabase-js@2";
+
+const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+const ORIGINS = ["https://analysis-maker.github.io", "https://professionalholidayhomes.com.au", "https://www.professionalholidayhomes.com.au"];
+const corsFor = (req: Request) => { const o = req.headers.get("origin") ?? ""; return { "access-control-allow-origin": ORIGINS.includes(o) ? o : ORIGINS[0], "access-control-allow-methods": "POST, OPTIONS", "access-control-allow-headers": "content-type", "vary": "origin" }; };
+const TZ = "Australia/Sydney";
+const sydDate = (ms: number) => new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(new Date(ms));
+const sydHM = (ms: number) => { const p = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(ms)).split(":"); return Number(p[0]) * 60 + Number(p[1]); };
+const addDays = (s: string, n: number) => { const x = new Date(s + "T12:00:00Z"); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const DEAD = new Set(["Cancelled", "Quote"]);
+const isOwner = (n: unknown) => /\(owners?\)|\bowners?\b/i.test(String(n ?? ""));
+const isTestName = (n: unknown) => /\btest\b/i.test(String(n ?? ""));
+const hkName = (n: unknown) => String(n ?? "").replace(/^Buzy Bee Cleaning - /i, "").trim();
+const chunk = <T,>(a: T[], n: number) => { const o: T[][] = []; for (let i = 0; i < a.length; i += n) o.push(a.slice(i, i + n)); return o; };
+async function inList(table: string, cols: string, col: string, vals: string[], extra?: (q: any) => any) {
+  const out: any[] = [];
+  for (const part of chunk([...new Set(vals)], 150)) { if (!part.length) continue; let q = sb.from(table).select(cols).in(col, part); if (extra) q = extra(q); const { data } = await q; out.push(...(data ?? [])); }
+  return out;
+}
+
+async function who(code: unknown): Promise<{ name: string; role: "manager" | "office" } | null> {
+  const c = String(code ?? "").replace(/\s+/g, "");
+  if (!/^\d{4,10}$/.test(c)) return null;
+  const { data: cfg } = await sb.from("qa_app_config").select("key, value").in("key", ["manager_codes", "today_staff"]);
+  const mgr = (cfg ?? []).find((r: any) => r.key === "manager_codes")?.value;
+  const hit = Array.isArray(mgr) ? (mgr as any[]).find((m) => String(m.code) === c) : null;
+  if (hit) return { name: String(hit.name || "Housekeeping Manager"), role: "manager" };
+  const extra = (cfg ?? []).find((r: any) => r.key === "today_staff")?.value;
+  const allowed = new Set(Array.isArray(extra) ? (extra as any[]).map(String) : []);
+  const { data: st } = await sb.from("qa_staff_codes").select("staff_name, active, view, admin").eq("code", c).maybeSingle();
+  if (st && st.active && String(st.view ?? "office") !== "maintenance" && (st.admin || allowed.has(c))) return { name: String(st.staff_name), role: "office" };
+  return null;
+}
+
+// Guest-facing words in a housekeeper note (damage, smell, pests, safety).
+const NOTE_RISK = /\b(damage|damaged|broken|smell|smelly|odou?r|pest|cockroach|roach|rat|mice|mouse|ant|ants|mould|mold|leak|leaking|unsafe|safety|hazard|flood|blocked)\b/i;
+const TYPE_BASE = [0, 5000, 4000, 3000, 2000, 1000];
+const LABEL = ["", "NOT STARTED", "NEEDS ATTENTION", "AI UNDER 3", "MISSING PHOTOS", "NO CHECK SENT"];
+
+async function build(me: { name: string; role: string }) {
+  const now = Date.now(), T = sydDate(now), Y = addDays(T, -1), TM = addDays(T, 1), hm = sydHM(now);
+  const toThree = Math.max(0, 15 * 60 - hm);
+
+  // Cleans yesterday, today, tomorrow.
+  const cleans: any[] = [];
+  for (let i = 0; i < 10; i++) {
+    const { data } = await sb.from("qa_cleans").select("res, property_id, property_name, clean_date, cleaner_id, cleaner_name, hh_status, hh_cleaned_at, next_arrival_at, back_to_back, synced_at")
+      .gte("clean_date", Y).lte("clean_date", TM).order("clean_date").order("res").range(i * 1000, i * 1000 + 999);
+    cleans.push(...(data ?? [])); if (!data || data.length < 1000) break;
+  }
+  const liveC = cleans.filter((c) => !DEAD.has(c.hh_status) && !/not\s*required/i.test(c.hh_status || "") && !String(c.res || "").startsWith("TEST-") && !isTestName(c.property_name));
+  const yC = liveC.filter((c) => c.clean_date === Y && !isOwner(c.cleaner_name) && !isTestName(c.cleaner_name));
+  const tC = liveC.filter((c) => c.clean_date === T);
+  const mC = liveC.filter((c) => c.clean_date === TM);
+  const unassigned = (c: any) => !c.cleaner_id || !String(c.cleaner_name || "").trim();
+  const arrivalToday = (c: any) => !!c.next_arrival_at && String(c.next_arrival_at).slice(0, 10) === T;
+
+  // Freshness: last HomHero sync of the clean list.
+  const lastSync = cleans.filter((c) => c.clean_date >= T).reduce((m: number, c: any) => Math.max(m, Date.parse(c.synced_at || "") || 0), 0);
+  const stale = hm >= 6 * 60 && hm <= 19 * 60 && lastSync > 0 && now - lastSync > 140 * 60000;
+
+  const yRes = yC.map((c) => String(c.res));
+  const subs = await inList("qa_submissions", "id, res, cleaner_name, submitted_at, extra, absent, photos_due", "res", yRes, (q) => q.not("submitted_at", "is", null));
+  const subOf = new Map<string, any>(); for (const s of subs) { const o = subOf.get(String(s.res)); if (!o || s.submitted_at > o.submitted_at) subOf.set(String(s.res), s); }
+  const ai = await inList("qa_ai_reviews", "submission_id, score, verdict, flags, checked_at", "submission_id", [...subOf.values()].map((s: any) => String(s.id)), (q) => q.eq("status", "done"));
+  const aiOf = new Map(ai.map((a: any) => [String(a.submission_id), a]));
+  const arr = await inList("qa_arrivals", "res, arrived_at, test", "res", yRes, (q) => q.eq("test", false));
+  const arrived = new Set(arr.map((a: any) => String(a.res)));
+  const pend = await inList("qa_phone_pending", "res, completed_at, test", "res", yRes, (q) => q.not("completed_at", "is", null));
+  const onPhone = new Set(pend.filter((p: any) => !p.test && !subOf.has(String(p.res))).map((p: any) => String(p.res)));
+  const { data: liveCodes } = await sb.from("qa_cleaner_codes").select("cleaner_id, checks_from").eq("active", true).is("team_of", null).not("checks_from", "is", null);
+  const pilotFrom = new Map((liveCodes ?? []).filter((k: any) => !/^TEST/i.test(String(k.cleaner_id))).map((k: any) => [String(k.cleaner_id), String(k.checks_from)]));
+  const inPilot = (c: any) => c.cleaner_id && pilotFrom.has(String(c.cleaner_id)) && String(pilotFrom.get(String(c.cleaner_id))) <= String(c.clean_date);
+  const propIds = [...new Set(yC.map((c) => String(c.property_id)).filter(Boolean))];
+  const decided = new Set((await inList("qa_property_absent", "property_id, slot", "property_id", propIds)).map((r: any) => r.property_id + "|" + r.slot));
+
+  // Needs attention cards on yesterday's cleans (same rules as attn-api).
+  type Cand = { key: string; res?: string; pattern: string; type: number; pts: number; property: string; why: string; chips: string[]; arrival: boolean; since: number; buttons: { label: string; href: string; screen: string }[]; noSkip?: boolean; resList?: string[] };
+  const attn = new Map<string, { keys: string[]; kinds: string[]; c: any; s: any; a: any; note?: string; at: number }>();
+  const addCard = (c: any, s: any, key: string, kind: string, at: number) => { const r = String(c.res); const x = attn.get(r) ?? { keys: [], kinds: [], c, s, a: null, at }; x.keys.push(key); x.kinds.push(kind); attn.set(r, x); return x; };
+  for (const c of yC) {
+    const s = subOf.get(String(c.res));
+    if (s) {
+      const a: any = aiOf.get(String(s.id)), ex: any = s.extra ?? {}, at = Date.parse(s.submitted_at);
+      if (a && String(a.verdict ?? "") !== "to_standard") addCard(c, s, "ai:" + s.id, "ai", at).a = a;
+      const note = String(ex.note ?? "").trim(); if (note) addCard(c, s, "note:" + c.res, "note", at).note = note;
+      if (ex.guestsOver) addCard(c, s, "guests:" + c.res, "guests", at);
+    } else if (c.hh_cleaned_at && inPilot(c) && !onPhone.has(String(c.res))) addCard(c, null, "missed:" + c.res, "missed", Date.parse(String(c.hh_cleaned_at).replace(" ", "T") + "+11:00"));
+  }
+  const allKeys = [...attn.values()].flatMap((x) => x.keys);
+  const handled = new Set<string>([...(await inList("qa_attn_done", "key", "key", allKeys)).map((r: any) => r.key),
+    ...(await inList("qa_attention_posts", "key, handled_at", "key", allKeys, (q) => q.eq("test", false).not("handled_at", "is", null))).map((r: any) => r.key)]);
+
+  const Yd = Y, base = "office.html";
+  const openClean = (res: string): { label: string; href: string; screen: string } => ({ label: "Open clean", href: `${base}?date=${Yd}&open=${encodeURIComponent(res)}&tab=cleans`, screen: "clean" });
+  const cands: Cand[] = [];
+  const typed = new Map<string, number>(); // res -> type already given (dedupe)
+  const arrChip = (a: boolean, c: any) => a ? "Arrival today" : c.next_arrival_at && String(c.next_arrival_at).slice(0, 10) === TM ? "Next arrival tomorrow" : "";
+  const timePts = Math.min(200, Math.max(0, Math.floor((hm - 600) / 2)));
+
+  // Type 1a: yesterday's departure, still not done (no clean check, not ticked in HomHero, not finished on a phone).
+  for (const c of yC) {
+    const r = String(c.res);
+    if (subOf.has(r) || c.hh_cleaned_at || onPhone.has(r)) continue;
+    const a = arrivalToday(c), un = unassigned(c);
+    cands.push({ key: "t1:" + r, res: r, pattern: "t1.yesterday_open", type: 1, pts: 300 + (a ? 400 : 0) + timePts + (un ? 100 : 0), property: c.property_name,
+      why: (un ? "Yesterday's departure had no housekeeper and" : arrived.has(r) ? "Yesterday's departure was started but" : "Yesterday's departure") + " is still not done (no clean check, not ticked in HomHero)." + (a ? " Guests arrive today." : ""),
+      chips: ["From yesterday", arrChip(a, c), a ? hrs(toThree) + " to 3pm" : ""].filter(Boolean), arrival: a, since: Date.parse(Y + "T00:00:00+11:00"),
+      buttons: [openClean(r), ...(un ? [{ label: "Open Cover", href: base + "?tab=cover", screen: "cover" }] : [])], noSkip: a });
+    typed.set(r, 1);
+  }
+  // Type 1b: today's clean with no housekeeper and guests arriving today.
+  for (const c of tC) {
+    const r = String(c.res);
+    if (!unassigned(c) || !arrivalToday(c)) continue;
+    cands.push({ key: "t1:" + r, res: r, pattern: "t1.today_unassigned_arrival", type: 1, pts: 600 + timePts, property: c.property_name,
+      why: "Today's clean has no housekeeper. Guests arrive today." + (stale ? " Check in HomHero." : ""),
+      chips: ["Today", "Arrival today", hrs(toThree) + " to 3pm"], arrival: true, since: now,
+      buttons: [{ label: "Open clean", href: `${base}?date=${T}&open=${encodeURIComponent(r)}&tab=cleans`, screen: "clean" }, { label: "Open Cover", href: base + "?tab=cover", screen: "cover" }], noSkip: true });
+    typed.set(r, 1);
+  }
+  // Type 2: open Needs attention cards on yesterday's cleans.
+  for (const [r, x] of attn) {
+    if (typed.has(r)) continue;
+    if (x.keys.every((k) => handled.has(k))) continue;
+    const c = x.c, a = arrivalToday(c), ageH = Math.max(0, (now - x.at) / 3600000);
+    const flags: any[] = Array.isArray(x.a?.flags) ? x.a.flags : [];
+    const keysFlag = flags.some((f) => /keys/.test(String(f.slot ?? "")) && f.severity !== "minor");
+    const highFlag = flags.some((f) => f.severity === "high");
+    const noteRisk = !!x.note && NOTE_RISK.test(x.note);
+    const sc = x.a ? Number(x.a.score) : null;
+    const guestFacing = keysFlag || highFlag || noteRisk || (sc !== null && sc <= 2.5);
+    const parts: string[] = [];
+    if (keysFlag) parts.push("Keys photo flagged on yesterday's clean.");
+    else if (x.a) parts.push(`AI photo review flagged yesterday's clean${sc !== null ? " (score " + sc + ")" : ""}.`);
+    if (x.kinds.includes("missed")) parts.push("Ticked in HomHero, no clean check.");
+    if (x.note) parts.push(noteRisk ? "Housekeeper note about damage, smell, pests or safety." : "Housekeeper left a note for the office.");
+    if (x.kinds.includes("guests")) parts.push("More guests than booked.");
+    const pattern = keysFlag ? "t2.keys_photo" : x.a ? "t2.ai_flag" : x.kinds.includes("missed") ? "t2.missed_check" : x.note ? "t2.hk_note" : "t2.more_guests";
+    cands.push({ key: "t2:" + r, res: r, pattern, type: 2, pts: (a ? 400 : 0) + (guestFacing ? 300 : 0) + Math.min(150, Math.floor(ageH * 10)), property: c.property_name,
+      why: parts.slice(0, 2).join(" ") + (a ? " Guests arrive today." : ""), chips: ["Card open " + Math.max(1, Math.round(ageH)) + "h", arrChip(a, c)].filter(Boolean), arrival: a, since: x.at,
+      buttons: [{ label: "Open card", href: base + "?tab=attention", screen: "attention" }], noSkip: a });
+    typed.set(r, 2);
+  }
+  // Type 3: yesterday's AI score 2.5 or lower, not marked AI right / wrong, not already a card.
+  for (const c of yC) {
+    const r = String(c.res); if (typed.has(r)) continue;
+    const s = subOf.get(r); if (!s) continue;
+    const a: any = aiOf.get(String(s.id)); if (!a || a.score === null || Number(a.score) > 2.5 || a.checked_at) continue;
+    const k = attn.get(r); if (k && k.keys.every((x) => handled.has(x))) continue;
+    const ar = arrivalToday(c), next1 = !!c.next_arrival_at && String(c.next_arrival_at).slice(0, 10) === TM;
+    cands.push({ key: "t3:" + r, res: r, pattern: "t3.ai_under3", type: 3, pts: Math.round((3 - Number(a.score)) * 200) + (ar ? 300 : next1 ? 100 : 0) + 50, property: c.property_name,
+      why: `Yesterday's clean scored ${Number(a.score)} on the AI photo review, not reviewed yet.` + (ar ? " Guests arrive today." : ""),
+      chips: ["From yesterday", arrChip(ar, c)].filter(Boolean), arrival: ar, since: Date.parse(s.submitted_at),
+      buttons: [{ label: "Open photos and score", href: `${base}?date=${Yd}&open=${encodeURIComponent(r)}&tab=cleans`, screen: "ai" }] });
+    typed.set(r, 3);
+  }
+  // Type 4: yesterday's clean check with photos that never arrived, or "not at this property" still waiting for an office decision.
+  for (const c of yC) {
+    const r = String(c.res); if (typed.has(r)) continue;
+    const s = subOf.get(r); if (!s) continue;
+    const due: string[] = Array.isArray(s.photos_due?.slots) ? s.photos_due.slots.map(String) : [];
+    const late = due.length && now - Date.parse(s.submitted_at) > 30 * 60000 ? due : [];
+    const abs: string[] = Array.isArray(s.absent) ? s.absent.map(String) : [];
+    const open = abs.filter((slot) => !decided.has(String(c.property_id) + "|" + slot));
+    if (!late.length && !open.length) continue;
+    const a = arrivalToday(c), keys = late.some((x) => /keys/.test(x));
+    const why = late.length ? `${late.length} photo${late.length === 1 ? "" : "s"} from yesterday's clean check never arrived${keys ? " (including the keys photo)" : ""}.` : `"Not at this property" waiting for an office decision (${open.length}).`;
+    cands.push({ key: "t4:" + r, res: r, pattern: late.length ? "t4.missing_photo" : "t4.not_at_property", type: 4, pts: (a ? 400 : 0) + (keys ? 300 : 0) + Math.min(100, (late.length + open.length) * 20), property: c.property_name,
+      why: why + (a ? " Guests arrive today." : ""), chips: ["From yesterday", arrChip(a, c)].filter(Boolean), arrival: a, since: Date.parse(s.submitted_at), buttons: [openClean(r)] });
+    typed.set(r, 4);
+  }
+  // Type 5: housekeepers live on Clean Check with yesterday's cleans that have no clean check (person level).
+  const byHk = new Map<string, { name: string; id: string; res: string[]; arr: boolean; total: number }>();
+  for (const c of yC) { if (!inPilot(c)) continue; const id = String(c.cleaner_id); const x = byHk.get(id) ?? { name: hkName(c.cleaner_name), id, res: [], arr: false, total: 0 }; x.total++; if (!subOf.has(String(c.res)) && !onPhone.has(String(c.res))) { x.res.push(String(c.res)); if (arrivalToday(c)) x.arr = true; } byHk.set(id, x); }
+  for (const x of byHk.values()) {
+    if (!x.res.length) continue;
+    cands.push({ key: "t5:" + x.id, pattern: "t5.no_check", type: 5, pts: Math.min(400, x.res.length * 100) + (x.arr ? 300 : 0) + (x.res.length === x.total ? 100 : 0), property: x.name,
+      why: `${x.res.length} of yesterday's cleans ${x.res.length === 1 ? "has" : "have"} no clean check.` + (x.arr ? " One has guests arriving today." : ""),
+      chips: ["From yesterday"], arrival: x.arr, since: Date.parse(Y + "T00:00:00+11:00"),
+      buttons: [{ label: "Open their cleans", href: `${base}?date=${Yd}&tab=cleans&who=${encodeURIComponent(x.name)}`, screen: "cleans" }], resList: x.res });
+  }
+
+  // Skip / snooze state from today's log for this person.
+  const { data: log } = await sb.from("qa_today_log").select("item_key, action, at").eq("day", T).eq("who", me.name).order("at");
+  const state = new Map<string, { action: string; at: number }>();
+  for (const l of log ?? []) { if (l.action === "skipped" || l.action === "snoozed") state.set(l.item_key, { action: l.action, at: Date.parse(l.at) }); if (l.action === "undo") state.delete(l.item_key); }
+  const hidden = (k: string) => { const s = state.get(k); return !!s && (s.action === "skipped" || now - s.at < 3600000); };
+
+  const scored = cands.map((c) => ({ ...c, score: TYPE_BASE[c.type] + Math.min(999, c.pts) }))
+    .sort((a, b) => b.score - a.score || Number(b.arrival) - Number(a.arrival) || a.since - b.since || String(a.key).localeCompare(String(b.key)));
+  const visible = scored.filter((c) => !hidden(c.key));
+  const top: any[] = [];
+  for (const c of visible) {
+    if (top.length >= 5) break;
+    if (c.type === 5) { const shownRes = new Set(top.map((t) => t.res).filter(Boolean)); if ((c.resList ?? []).every((r) => shownRes.has(r))) continue; }
+    top.push(c);
+  }
+  const sixth = visible.find((c) => !top.includes(c));
+  let also: any = null;
+  if (sixth && sixth.arrival) also = { text: `Also: ${sixth.property}. ${sixth.why}`, href: sixth.buttons[0].href };
+  else { const n = mC.filter(unassigned).length; if (n) also = { text: `Tomorrow has ${n} clean${n === 1 ? "" : "s"} with no housekeeper.`, href: me.role === "manager" ? "manager.html#resourcing" : `${base}?date=${TM}&tab=cleans` }; }
+  if (!also) { const { count } = await sb.from("qa_attn_done").select("key", { count: "exact", head: true }).like("note", "Auto:%").gte("handled_at", new Date(now - 86400000).toISOString()); if ((count ?? 0) >= 20) also = { text: `Do this for me closed ${count} cards yesterday. Quick look at Show handled?`, href: base + "?tab=attention" }; }
+
+  // Log "shown" once per item per day per person (rank and score at first showing).
+  const shownBefore = new Set((log ?? []).filter((l: any) => l.action === "shown").map((l: any) => l.item_key));
+  const newShown = top.map((c, i) => ({ c, i })).filter(({ c }) => !shownBefore.has(c.key));
+  if (newShown.length) await sb.from("qa_today_log").insert(newShown.map(({ c, i }) => ({ day: T, who: me.name, role: me.role, item_key: c.key, pattern: c.pattern, type: c.type, rank: i + 1, score: c.score, action: "shown" })));
+
+  const yChecked = yC.filter((c) => subOf.has(String(c.res))).length;
+  return { ok: true, name: me.name, role: me.role, today: T, yesterday: Y, now: new Date(now).toISOString(), toThreePm: toThree,
+    freshness: { lastSync: lastSync ? new Date(lastSync).toISOString() : null, stale },
+    summary: { yesterdayCleans: yC.length, yesterdayChecked: yChecked, candidates: cands.length, hidden: scored.length - visible.length },
+    stuck: yC.filter((c) => onPhone.has(String(c.res))).length,
+    items: top.map((c, i) => ({ rank: i + 1, key: c.key, pattern: c.pattern, type: c.type, label: LABEL[c.type], score: c.score, property: c.property, why: c.why, chips: c.chips, arrival: c.arrival, buttons: c.buttons, noSkip: !!c.noSkip && hm >= 13 * 60 })),
+    also };
+}
+function hrs(min: number) { const h = Math.floor(min / 60), m = min % 60; return min <= 0 ? "Past" : h ? `${h}h ${m}m` : `${m}m`; }
+
+Deno.serve(async (req) => {
+  const cors = corsFor(req);
+  const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, "content-type": "application/json", "cache-control": "no-store" } });
+  if (req.method === "OPTIONS") return new Response(null, { headers: cors });
+  if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+  const route = new URL(req.url).pathname.split("/").pop() ?? "";
+  let body: any; try { body = await req.json(); } catch { return json({ error: "Bad request." }, 400); }
+  const me = await who(body.code);
+  if (!me) { await sleep(600); return json({ error: "That code can't open Today." }, 403); }
+  try {
+    if (route === "login") return json({ ok: true, name: me.name, role: me.role });
+    if (route === "list") return json(await build(me));
+    if (route === "act") {
+      const actions = ["opened", "skipped", "snoozed", "reason", "undo"];
+      let action = String(body.action ?? "");
+      if (!actions.includes(action)) return json({ error: "Bad request." }, 400);
+      const key = String(body.key ?? "").slice(0, 60); if (!/^t[1-5]:[\w-]{1,40}$/.test(key)) return json({ error: "Bad request." }, 400);
+      // Safety floor: after 1pm an item with guests arriving today can be snoozed, not skipped.
+      if (action === "skipped" && body.noSkip === true) action = "snoozed";
+      const T = sydDate(Date.now());
+      const { error } = await sb.from("qa_today_log").insert({ day: T, who: me.name, role: me.role, item_key: key, pattern: String(body.pattern ?? "").slice(0, 40) || null,
+        type: Number(body.type) || null, rank: Number(body.rank) || null, score: Number(body.score) || null, action,
+        reason: action === "reason" ? String(body.reason ?? "").replace(/\s+/g, " ").trim().slice(0, 300) || null : null, next_screen: String(body.next ?? "").slice(0, 20) || null });
+      return error ? json({ error: "Could not save." }, 500) : json({ ok: true, action });
+    }
+    return json({ error: "Not found." }, 404);
+  } catch (e) { console.error(route, e); return json({ error: "Could not load. Try again in a minute." }, 500); }
+});

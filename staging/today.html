@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en-AU"><head><meta charset="utf-8"><meta name="phh-build" content="20261202044500">
+<html lang="en-AU"><head><meta charset="utf-8"><meta name="phh-build" content="20261202050000">
 <script>
 /* Staging only runs on github.io (the WordPress plugin can't reach the staging functions). */
 (function(){ try{ var h = location.hostname; if(/(^|\.)professionalholidayhomes\.com\.au$/.test(h) && location.pathname.indexOf("/checkcleaning-staging") === 0){
@@ -118,7 +118,7 @@ h2 button{margin-left:auto}
   <div id="list"><p style="color:var(--muted)">Loading...</p></div>
   <div class="also" id="also" hidden></div>
   <p class="grey" id="stuck" hidden></p>
-  <p class="foot">Staging only. Approve / Edit / Suggest only record a decision on this device. Buttons open the existing screens. Nothing here sends a message, closes a card or changes HomHero.</p>
+  <p class="foot">Staging only. Approve / Edit / Suggest are saved on the staging server (or on this device if the server is unreachable). Buttons open the existing screens. Nothing here sends a message, closes a card or changes HomHero.</p>
 </main>
 
 <script>
@@ -143,23 +143,27 @@ h2 button{margin-left:auto}
     if(undoIt){ var u = el("button", "", "Undo"); u.type = "button"; u.addEventListener("click", function(){ t.hidden = true; act(undoIt, "undo").then(load); }); t.appendChild(u); }
     t.hidden = false; clearTimeout(toast._t); toast._t = setTimeout(function(){ t.hidden = true; }, 12000); }
 
-  /* Approve / Edit / Suggest (2 Dec 2026, Ian). STAGING ONLY. A decision is only RECORDED, on this device (localStorage).
-     Nothing is sent to a housekeeper, owner or HomHero from this page. Consumable items are for Bella only. */
-  var PRESET = { low_score:"Thanks for yesterday's clean. One room's photos need another look. Could you check them and tell us if anything was missed?", screen_photo:"Quick check: one photo looked like a photo of a screen or a print. If the app had trouble uploading, tell us and we will fix it. No blame.", blurry:"Some photos were blurry. Could you retake them next time with the phone held steady?", missing_photos:"Some photos are missing from the clean check. Could you add them while you are on site next time?", unassigned:"A clean today has no housekeeper yet. Pick one, or ask for cover.", homhero_holdout:"Reminder: please finish your clean check in the Clean Check app when you can.", consumable:"Consumables top-up is due for this property. Reminder for the office to arrange.", platform_risk:"This listing is close to a platform warning. Please check the last clean and any open issues." };
+  /* Approve / Edit / Suggest (2 Dec 2026, Ian). STAGING ONLY. Try the server first (qa_today_decisions via today-api-staging).
+     If that fails, keep the decision on this device. Nothing is sent to a housekeeper, owner or HomHero. Consumables are for Bella only. */
+  var PRESET = { low_score:"Thanks for yesterday's clean. One room's photos need another look. Could you check them and tell us if anything was missed?", screen_photo:"Quick check: one photo looked like a photo of a screen or a print. If the app had trouble uploading, tell us and we will fix it. No blame.", blurry:"Some photos were blurry. Could you retake them next time with the phone held steady?", missing_photos:"Some photos are missing from the clean check. Could you add them while you are on site next time?", unassigned:"A clean today has no housekeeper yet. Pick one, or ask for cover.", homhero_holdout:"Reminder: please finish your clean check in the Clean Check app when you can.", consumable:"Consumables top-up is due for this property. Reminder for the office to arrange.", platform_risk:"This listing is close to a platform warning. Please check the last clean and any open issues.", "t7.screen_photo":"A photo looks like a screen or a print. If the app had trouble uploading, tell the office and we will fix it. No blame.", "t8.consumables_waiting":"Consumables are waiting to be collected. Reminder for Bella / the office only.", "t5.mixed":"Still ticking some cleans only in HomHero. The bulk clear on Needs attention can close those. Nothing is sent from Today." };
   var DKEY = "phh-today-decisions";
   function dstore(){ try{ return JSON.parse(localStorage.getItem(DKEY) || "{}"); }catch(e){ return {}; } }
   function dsave(o){ try{ localStorage.setItem(DKEY, JSON.stringify(o)); }catch(e){} }
   function dkey(it){ return ($("hdate").getAttribute("data-d") || "") + "|" + (it.key || it.property); }
   function drafts(it, b){
     var base = it.draft || PRESET[it.type] || PRESET[it.pattern] || "Please review this one and say if anything is blocking it.";
-    var box = el("div", "drf"), k = dkey(it), cur = dstore()[k];
-    box.appendChild(el("p", "dt", it.type === "consumable" ? "Suggested note (for Bella only; not sent to anyone)" : "Suggested note (not sent from this page)"));
+    var box = el("div", "drf"), k = dkey(it), loc = dstore()[k], cur = it.decision ? { kind: it.decision.action, text: it.decision.note } : loc;
+
+    box.appendChild(el("p", "dt", (it.type === 8 || it.type === "consumable" || /consumable/.test(it.pattern || "")) ? "Suggested note (for Bella only; not sent to anyone)" : "Suggested note (not sent from this page)"));
     var tx = el("div", "tx", cur && cur.text ? cur.text : base); box.appendChild(tx);
-    function labelOf(kind){ return ({ approve:"Approved", edit:"Edited and approved", suggest:"Change suggested" })[kind] + ". Recorded on this device on staging. Nothing was sent."; }
+    function labelOf(kind){ return ({ approve:"Approved", edit:"Edited and approved", suggest:"Change suggested" })[kind] + ". Nothing was sent."; }
     var st = el("span", "st", cur ? labelOf(cur.kind) : "");
     var row = el("div", "r"), ap = el("button", "btn", "Approve"), ed = el("button", "btn ghost", "Edit"), su = el("button", "btn ghost", "Suggest"), undo = el("button", "btn ghost", "Undo");
     [ap, ed, su, undo].forEach(function(x){ x.type = "button"; }); undo.hidden = !cur;
-    function rec(kind, text){ var o = dstore(); o[k] = { kind: kind, text: text, at: new Date().toISOString() }; dsave(o); tx.textContent = text; st.textContent = labelOf(kind); undo.hidden = false; }
+    function rec(kind, text){
+      function ok(where){ var o = dstore(); o[k] = { kind: kind, text: text, at: new Date().toISOString(), where: where }; dsave(o); tx.textContent = text; st.textContent = labelOf(kind) + (where === "local" ? " Saved on this device only (server unreachable)." : ""); undo.hidden = false; }
+      act(it, kind, { note: text }).then(function(){ ok("server"); }).catch(function(){ ok("local"); });
+    }
     var ta = el("textarea"); ta.rows = 3; ta.maxLength = 400; ta.hidden = true; ta.setAttribute("aria-label", "Edit the note");
     var si = el("input"); si.maxLength = 200; si.hidden = true; si.placeholder = "What should change? One line"; si.setAttribute("aria-label", "Suggestion");
     var go = el("button", "btn", "Save"); go.type = "button"; go.hidden = true; var mode = "";
@@ -168,11 +172,25 @@ h2 button{margin-left:auto}
     ed.addEventListener("click", function(){ mode = "edit"; ta.value = tx.textContent; ta.hidden = false; si.hidden = true; go.hidden = false; ta.focus(); });
     su.addEventListener("click", function(){ mode = "suggest"; si.value = ""; si.hidden = false; ta.hidden = true; go.hidden = false; si.focus(); });
     go.addEventListener("click", function(){ if(mode === "edit" && ta.value.trim()) rec("edit", ta.value.trim()); else if(mode === "suggest" && si.value.trim()) rec("suggest", tx.textContent + "\n[Suggestion: " + si.value.trim() + "]"); else return; closeEd(); });
-    undo.addEventListener("click", function(){ var o = dstore(); delete o[k]; dsave(o); tx.textContent = base; st.textContent = ""; undo.hidden = true; });
+    undo.addEventListener("click", function(){
+      function clear(){ var o = dstore(); delete o[k]; dsave(o); tx.textContent = base; st.textContent = ""; undo.hidden = true; }
+      act(it, "undo").then(clear).catch(clear);
+    });
     row.appendChild(ap); row.appendChild(ed); row.appendChild(su); row.appendChild(undo); row.appendChild(st);
     box.appendChild(row); box.appendChild(ta); box.appendChild(si); box.appendChild(go); b.appendChild(box);
   }
 
+  function itemLine(it){
+    var box = el("div"); box.style.marginTop = "12px"; box.style.borderTop = "1px solid var(--line-2)"; box.style.paddingTop = "10px";
+    var top = el("div", "top"); top.appendChild(el("span", "lbl", it.label || it.pattern || "")); top.appendChild(el("span", "prop", it.property)); box.appendChild(top);
+    if(it.why) box.appendChild(el("div", "why", it.why));
+    var ch = el("div", "chips"); (it.chips || []).forEach(function(x){ ch.appendChild(el("span", "chip" + (/Arrival today/.test(x) ? " a" : ""), x)); }); box.appendChild(ch);
+    var row = el("div", "row");
+    var buttons = it.buttons && it.buttons.length ? it.buttons : (it.button ? [it.button] : []);
+    buttons.forEach(function(bt, i){ var a = el("a", "btn" + (i ? " ghost" : ""), bt.label); a.href = bt.href;
+      a.addEventListener("click", function(e){ e.preventDefault(); var go = function(){ location.href = bt.href; }; act(it, "opened", { next: bt.screen }, true).then(go, go); setTimeout(go, 800); }); row.appendChild(a); });
+    box.appendChild(row); drafts(it, box); return box;
+  }
   function card(it){
     var TYPE_HINT = { low_score:"Yesterday's low score", screen_photo:"Photo of a screen or printed photo", blurry:"Blurry photos", missing_photos:"Missing photos", unassigned:"No housekeeper, arrival today", homhero_holdout:"Still only on HomHero", consumable:"Consumable reminder due", platform_risk:"Listing at risk" };
     var c = el("div", "card" + (it.arrival ? " arr" : "")); c.appendChild(el("div", "n", String(it.rank)));
@@ -202,9 +220,20 @@ h2 button{margin-left:auto}
     $("hyest").textContent = "Yesterday's work: " + d.summary.yesterdayCleans + " cleans, " + d.summary.yesterdayChecked + " clean checks";
     $("hfresh").textContent = "Clean check data: live  |  HomHero clean list: " + (d.freshness.lastSync ? "synced " + hm(d.freshness.lastSync) : "not synced yet");
     $("stale").hidden = !d.freshness.stale; if(d.freshness.stale) $("stale").textContent = "HomHero clean list last synced " + hm(d.freshness.lastSync) + ". Today's assignments may be out of date.";
-    var L = $("list"); L.innerHTML = ""; ITEMS = d.items;
-    if(!d.items.length) L.appendChild(el("div", "empty", "Nothing in the Top 5 right now. Attention, consumables, scores and cover are still on Office."));
-    d.items.forEach(function(it){ L.appendChild(card(it)); });
+    var L = $("list"); L.innerHTML = "";
+    var tasks = (d.tasks || []).filter(function(tk){ return tk.count && !tk.hidden; });
+    ITEMS = tasks.length ? tasks.reduce(function(a, tk){ return a.concat(tk.items || []); }, []) : (d.items || []);
+    if(!ITEMS.length && !tasks.length) L.appendChild(el("div", "empty", "Nothing in the Top 5 right now. Attention, consumables, scores and cover are still on Office."));
+    if(tasks.length){
+      tasks.forEach(function(tk){
+        var wrap = el("div", "card"); wrap.appendChild(el("div", "n", String(tk.rank)));
+        var b = el("div", "b"); b.appendChild(el("div", "top")).appendChild(el("span", "lbl", tk.title || tk.label || "Task"));
+        b.appendChild(el("div", "why", tk.todo || ""));
+        if(tk.button){ var row = el("div", "row"); var a = el("a", "btn", tk.button.label); a.href = tk.button.href; row.appendChild(a); b.appendChild(row); }
+        (tk.items || []).forEach(function(it){ it.type = it.type || tk.type; it.rank = tk.rank; b.appendChild(itemLine(it)); });
+        wrap.appendChild(b); L.appendChild(wrap);
+      });
+    } else (d.items || []).forEach(function(it){ L.appendChild(card(it)); });
     var al = $("also"); al.innerHTML = ""; al.hidden = !d.also;
     if(d.also){ var a = el("a", "", d.also.text); a.href = d.also.href; al.appendChild(a); }
     $("stuck").hidden = !d.stuck; if(d.stuck) $("stuck").textContent = d.stuck + " of yesterday's clean check" + (d.stuck === 1 ? " is" : "s are") + " finished on a phone, not sent yet (left off the list).";

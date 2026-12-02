@@ -1,0 +1,13 @@
+{
+  "id": "0a44e3b9-9130-423a-bf38-1488835c8b11",
+  "slug": "today-api-staging",
+  "name": "today-api-staging",
+  "status": "ACTIVE",
+  "version": 5,
+  "created_at": 1796171484120,
+  "updated_at": 1796181752633,
+  "verify_jwt": false,
+  "import_map": false,
+  "entrypoint_path": "/tmp/user_fn_rxhpnowszmetjxbwylil_0a44e3b9-9130-423a-bf38-1488835c8b11_5/source/index.ts",
+  "ezbr_sha256": "5a339129d86fba72431b9b944f55d147d1f3c8433c789dad225c81ced9a9c0a5"
+}

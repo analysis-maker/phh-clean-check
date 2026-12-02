@@ -1,13 +1,15 @@
 // PHH Clean Check - today-api-staging (2 Dec 2026, Ian: "build it"). STAGING ONLY.
-// Backs the "Today" tab (staging/today.js in office.html and manager.html): the daily tasks for the housekeeping manager (Ian, manager code) and Bella (office code).
-// Scope (Ian, 2 Dec): yesterday's problems, plus today's cleans with no housekeeper where guests arrive today.
+// Backs the "Today" tab (staging/today.js in office.html and manager.html): the daily tasks for the housekeeping manager and office.
 // Who: codes in qa_app_config.manager_codes, admin office codes, and office codes listed in qa_app_config.today_staff.
-// NOTHING here sends a message, closes a Needs attention card, changes HomHero or acts on its own. /act only logs
-// (qa_today_log) so Skip and Snooze work and later ranking can learn from it. No guest names, codes or addresses returned.
-//   POST /list {code}  -> {ok, name, role, today, yesterday, now, toThreePm, freshness, summary, tasks[5], also, stuck}
+// NOTHING here sends a message, closes a Needs attention card, changes HomHero or acts on its own.
+// /act skip/snooze/opened/reason -> qa_today_log. /act approve/edit/suggest/undo -> qa_today_decisions
+// (so the Hub housekeeping manager AI can learn). No login codes stored. No guest names, codes or addresses returned.
+//   POST /list {code}  -> {ok, name, role, today, yesterday, now, toThreePm, freshness, summary, tasks, items, decisions, also, stuck}
+//   POST /act  {code, key, pattern, type, rank, score, action, reason?, note?, next?} -> {ok, action}
 // v2 (2 Dec, Ian): five daily tasks (one per kind of work, similar items grouped), shown as the first tab in the office.
 // v5 (2 Dec, Bella weekly catch-up): sixth task "Guest risks this week" (low reviews, busy multi-room properties, consumables waiting).
-//   POST /act  {code, key, pattern, type, rank, score, action: opened|skipped|snoozed|reason|undo, reason?, next?} -> {ok}
+// v6 (2 Dec, Ian): server-side Approve/Edit/Suggest/Undo; screen-photo task; consumables for Bella only (own task);
+//   HomHero-only holdouts stay in the housekeepers task, with a pointer to the Needs attention bulk clear (no send from here).
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
@@ -45,7 +47,11 @@ async function who(code: unknown): Promise<{ name: string; role: "manager" | "of
 
 // Guest-facing words in a housekeeper note (damage, smell, pests, safety).
 const NOTE_RISK = /\b(damage|damaged|broken|smell|smelly|odou?r|pest|cockroach|roach|rat|mice|mouse|ant|ants|mould|mold|leak|leaking|unsafe|safety|hazard|flood|blocked)\b/i;
-const TYPE_BASE = [0, 5000, 4000, 3000, 2000, 1000, 500];
+const SCREEN_RE = /screen|printed photo|photo of a photo|photo of the (phone|screen)|picture of a (phone|screen|photo)|photograph of a photo|screenshot/i;
+const flagText = (f: any) => `${f?.note ?? ""} ${f?.label ?? ""} ${f?.text ?? ""}`;
+const hasScreenFlag = (flags: any) => (Array.isArray(flags) ? flags : []).some((f) => SCREEN_RE.test(flagText(f)));
+// type 1..8 base so screen photos (7) can outrank a generic low score (3), consumables (8) sit with other office chores.
+const TYPE_BASE = [0, 5000, 4000, 3000, 2000, 1000, 500, 3500, 900];
 
 async function build(me: { name: string; role: string }) {
   const now = Date.now(), T = sydDate(now), Y = addDays(T, -1), TM = addDays(T, 1), hm = sydHM(now);
@@ -130,6 +136,20 @@ async function build(me: { name: string; role: string }) {
       buttons: [{ label: "Open clean", href: `${base}?date=${T}&open=${encodeURIComponent(r)}&tab=cleans`, screen: "clean" }, { label: "Open Cover", href: base + "?tab=cover", screen: "cover" }], noSkip: true });
     typed.set(r, 1);
   }
+  // Type 7 (2 Dec, Ian after weekly review): yesterday's clean check with a photo that looks like a screen or a printed photo,
+  // and not yet marked AI right / wrong. Own task so it can show in the Top 5. Generic wording only.
+  for (const c of yC) {
+    const r = String(c.res); if (typed.has(r)) continue;
+    const s = subOf.get(r); if (!s) continue;
+    const a: any = aiOf.get(String(s.id)); if (!a || a.checked_at || !hasScreenFlag(a.flags)) continue;
+    const k = attn.get(r); if (k && k.keys.every((x) => handled.has(x))) continue;
+    const ar = arrivalToday(c);
+    cands.push({ key: "t7:" + r, res: r, pattern: "t7.screen_photo", type: 7, pts: 200 + (ar ? 300 : 0), property: c.property_name,
+      why: "A photo on yesterday's clean check looks like a photo of a screen or a print, so that room cannot be verified." + (ar ? " Guests arrive today." : ""),
+      chips: ["From yesterday", "Screen or print", arrChip(ar, c)].filter(Boolean), arrival: ar, since: Date.parse(s.submitted_at),
+      buttons: [{ label: "Open photos", href: `${base}?date=${Yd}&open=${encodeURIComponent(r)}&tab=cleans`, screen: "ai" }] });
+    typed.set(r, 7);
+  }
   // Type 3 (before type 2, Ian 2 Dec): yesterday's AI score 2.5 or lower not actioned yet (not marked AI right / wrong,
   // card not handled) is its own task, even when it also has a Needs attention card.
   for (const c of yC) {
@@ -209,7 +229,7 @@ async function build(me: { name: string; role: string }) {
     if (never && startsToday) { parts.push(`Starts on Clean Check today and hasn't signed in yet${todayN ? ` (${todayN} clean${todayN === 1 ? "" : "s"} today)` : ""}.`); chips.push("Starts today"); }
     else if (never) { parts.push(`Started ${dshort(from)} but has never signed in.`); chips.push("Never signed in"); }
     if (struggling) { parts.push(`New (started ${dshort(from)}): ${checked} of ${mine.length} cleans checked so far.`); chips.push("New"); }
-    if (mixed) { parts.push(`Last 7 days: ${checked} clean check${checked === 1 ? "" : "s"}, ${hhOnly} ticked in HomHero only.`); chips.push("HomHero and Clean Check"); }
+    if (mixed) { parts.push(`Last 7 days: ${checked} clean check${checked === 1 ? "" : "s"}, ${hhOnly} ticked in HomHero only. The bulk clear on Needs attention can close the HomHero-only ones. Nothing is sent from Today.`); chips.push("HomHero only"); }
     if (yNo.length && !never) parts.push(`${yNo.length} of ${yMine.length} cleans yesterday with no clean check.`);
     if (justStarted && !never && !struggling) { parts.push(startsToday ? `Starts on Clean Check today and has signed in${todayN ? ` (${todayN} clean${todayN === 1 ? "" : "s"} today)` : ""}.` : `New batch (started ${dshort(from)}): ${checked} of ${mine.length} cleans checked so far.`); chips.push("New batch"); }
     const arr = yNo.some((c: any) => arrivalToday(c));
@@ -221,8 +241,8 @@ async function build(me: { name: string; role: string }) {
 
   // Type 6 (Ian, Bella weekly catch-up 2 Dec): guest-facing risks for the week ahead. Read only, buttons open existing tabs.
   //  a) listings with a low guest review in the last 7 days (overall under 80% or cleanliness 3 or less): next clean and who, and
-  //     whether a Feedback draft is waiting; b) busy multi-room properties (8+ cleans in the next 7 days, e.g. Bay & Beach Motel):
-  //     keys back in the lockbox and the keys photo every clean; c) consumables ready 3+ days and not collected.
+  //     whether a Feedback draft is waiting; b) busy multi-room properties (8+ cleans in the next 7 days): keys photo every clean.
+  // Consumables moved to type 8 (Bella only, 2 Dec, Ian).
   const W7 = addDays(T, 6);
   const { data: lowRv } = await sb.from("qa_reviews").select("id, listing_name, reservation_id, created_at, score_pct, clean_score")
     .gte("created_at", new Date(now - 7 * 86400000).toISOString()).or("score_pct.lt.80,clean_score.lte.3").order("created_at", { ascending: false });
@@ -267,12 +287,13 @@ async function build(me: { name: string; role: string }) {
       why: `${x.n} cleans in the next 7 days across ${x.props.size} rooms${x.hks.size ? " (" + [...x.hks].slice(0, 3).join(", ") + ")" : ""}. Keys back in the lockbox and the keys photo on every clean.`,
       chips: [x.today ? x.today + " today" : "Next 7 days"], arrival: false, since: now, buttons: [{ label: "Open Schedule", href: base + "?tab=sched", screen: "sched" }] });
   }
+  // Type 8 (2 Dec, Ian): consumables ready 3+ days and not collected. Bella only: a reminder for the office, never sent to a housekeeper.
   const { data: cons } = await sb.from("qa_consumables").select("run_id, property_name, hk_name, labelled_at").or("test.is.null,test.eq.false").is("picked_up_at", null).is("missing_at", null).not("labelled_at", "is", null)
     .lte("labelled_at", new Date(now - 3 * 86400000).toISOString()).order("labelled_at");
   for (const c of cons ?? []) {
     const days = Math.floor((now - Date.parse(c.labelled_at)) / 86400000);
-    cands.push({ key: "t6:cons:" + c.run_id, pattern: "t6.consumables_waiting", type: 6, pts: Math.min(300, days * 40), property: String(c.property_name),
-      why: `Consumables ready ${days} days and not collected${c.hk_name ? " (" + hkName(c.hk_name) + ")" : ""}.`, chips: ["Waiting " + days + " days"], arrival: false, since: Date.parse(c.labelled_at),
+    cands.push({ key: "t8:cons:" + String(c.run_id).slice(0, 40), pattern: "t8.consumables_waiting", type: 8, pts: Math.min(300, days * 40), property: String(c.property_name),
+      why: `Consumables ready ${days} days and not collected. Reminder for Bella / the office only; nothing is sent to the housekeeper.`, chips: ["Waiting " + days + " days", "Bella only"], arrival: false, since: Date.parse(c.labelled_at),
       buttons: [{ label: "Open Consumables", href: base + "?tab=cons", screen: "cons" }] });
   }
 
@@ -281,6 +302,13 @@ async function build(me: { name: string; role: string }) {
   const { data: log } = await sb.from("qa_today_log").select("item_key, action, at").eq("day", T).eq("who", me.name).order("at");
   const state = new Map<string, { action: string; at: number }>();
   for (const l of log ?? []) { if (l.action === "skipped" || l.action === "snoozed") state.set(l.item_key, { action: l.action, at: Date.parse(l.at) }); if (l.action === "undo") state.delete(l.item_key); }
+  const { data: decRows } = await sb.from("qa_today_decisions").select("item_key, action, note, at").eq("day", T).eq("who", me.name).eq("test", false).order("at");
+  const decLatest = new Map<string, { action: string; note: string | null; at: string }>();
+  for (const d of decRows ?? []) {
+    if (d.action === "undo") decLatest.delete(d.item_key);
+    else decLatest.set(d.item_key, { action: d.action, note: d.note ?? null, at: d.at });
+  }
+  const decisions = [...decLatest.entries()].map(([item_key, v]) => ({ item_key, action: v.action, note: v.note, at: v.at }));
   const hiddenState = (k: string) => { const s = state.get(k); return !s ? null : s.action === "skipped" ? "skipped" : now - s.at < 3600000 ? "snoozed" : null; };
 
   const scored = cands.map((c) => ({ ...c, score: TYPE_BASE[c.type] + Math.min(999, c.pts) }))
@@ -291,16 +319,18 @@ async function build(me: { name: string; role: string }) {
     2: { title: "Clear Needs attention", todo: "Open cards from yesterday's cleans. Work them in Needs attention (Do this for me can sort them first). Guests arriving today go first.", button: { label: "Open Needs attention", href: base + "?tab=attention", screen: "attention" } },
     3: { title: "Action low AI scores", todo: "Yesterday's clean checks the AI scored under 3 that nobody has actioned yet. Open the photos, mark AI was right or AI was wrong, and get anything real fixed today.", button: { label: "Open yesterday's cleans", href: `${base}?date=${Y}&tab=cleans`, screen: "cleans" } },
     4: { title: "Sort missing photos", todo: "Photos from yesterday's clean checks that never arrived, and \"not at this property\" items waiting for your decision.", button: { label: "Open yesterday's cleans", href: `${base}?date=${Y}&tab=cleans`, screen: "cleans" } },
-    6: { title: "Guest risks this week", todo: "Listings with a low guest review in the last 7 days (who cleans next, any feedback draft waiting), busy multi-room properties where keys and the keys photo matter every clean, and consumables waiting to be collected.", button: { label: "Open Reviews", href: base + "?tab=reviews", screen: "reviews" } },
-    5: { title: "Housekeepers who need a nudge", todo: "Housekeepers in the rollout who should have started but haven't signed in, the newest batch in their first days, new starters who look stuck, anyone switching between HomHero and Clean Check, and anyone with yesterday's cleans unchecked. Follow up through Housekeepers (Marson for codes and sign-in).", button: { label: "Open Housekeepers", href: base + "?tab=hk", screen: "hk" } },
+    6: { title: "Guest risks this week", todo: "Listings with a low guest review in the last 7 days (who cleans next, any feedback draft waiting), and busy multi-room properties where the keys photo matters every clean.", button: { label: "Open Reviews", href: base + "?tab=reviews", screen: "reviews" } },
+    5: { title: "Housekeepers who need a nudge", todo: "Housekeepers in the rollout who should have started but haven't signed in, the newest batch in their first days, new starters who look stuck, anyone still ticking cleans only in HomHero, and anyone with yesterday's cleans unchecked. HomHero-only items can be cleared in bulk on Needs attention. Nothing is sent from Today. Follow up through Housekeepers.", button: { label: "Open Housekeepers", href: base + "?tab=hk", screen: "hk" } },
+    7: { title: "Photos of a screen or print", todo: "Yesterday's clean checks where a photo looks like a screen or a printed photo, so the room cannot be verified. Open the photos and, if the app is failing to upload, note that for a fix. Nobody is being blamed.", button: { label: "Open yesterday's cleans", href: `${base}?date=${Y}&tab=cleans`, screen: "cleans" } },
+    8: { title: "Consumables waiting (Bella only)", todo: "Consumables labelled and waiting 3 or more days. This is a ping for Bella / the office only. Nothing is sent to a housekeeper from here.", button: { label: "Open Consumables", href: base + "?tab=cons", screen: "cons" } },
   };
-  const LBL5 = ["", "NOT DONE", "NEEDS ATTENTION", "AI UNDER 3", "MISSING PHOTOS", "HOUSEKEEPERS", "GUEST RISKS"];
-  const tasks = [1, 2, 3, 4, 5, 6].map((t) => {
+  const LBL5 = ["", "NOT DONE", "NEEDS ATTENTION", "AI UNDER 3", "MISSING PHOTOS", "HOUSEKEEPERS", "GUEST RISKS", "SCREEN OR PRINT", "CONSUMABLES"];
+  const tasks = [1, 2, 3, 4, 5, 6, 7, 8].map((t) => {
     const its = items.filter((c) => c.type === t);
     const key = "t" + t + ":all", hs = hiddenState(key), arrival = its.some((c) => c.arrival);
     return { key, type: t, label: LBL5[t], title: TASKS[t].title, todo: TASKS[t].todo, button: TASKS[t].button, pattern: "task" + t,
       count: its.length, arrival, score: its.length ? its[0].score : 0, hidden: hs, noSkip: arrival && hm >= 13 * 60,
-      items: its.slice(0, 12).map((c) => ({ key: c.key, pattern: c.pattern, property: c.property, why: c.why, chips: c.chips, arrival: c.arrival, button: c.buttons[0] })),
+      items: its.slice(0, 12).map((c) => ({ key: c.key, pattern: c.pattern, type: c.type, property: c.property, why: c.why, chips: c.chips, arrival: c.arrival, buttons: c.buttons, button: c.buttons[0], noSkip: !!c.noSkip, decision: decLatest.get(c.key) || null })),
       more: Math.max(0, its.length - 12) };
   }).sort((a, b) => Number(!!a.hidden) - Number(!!b.hidden) || Number(b.count > 0) - Number(a.count > 0) || b.score - a.score || a.type - b.type)
     .map((t, i) => ({ ...t, rank: i + 1 }));
@@ -314,11 +344,15 @@ async function build(me: { name: string; role: string }) {
   if (newShown.length) await sb.from("qa_today_log").insert(newShown.map((t) => ({ day: T, who: me.name, role: me.role, item_key: t.key, pattern: t.pattern, type: t.type, rank: t.rank, score: t.score, action: "shown" })));
 
   const yChecked = yC.filter((c) => subOf.has(String(c.res))).length;
+  const flat = scored.filter((c) => !hiddenState(c.key)).slice(0, 5).map((c, i) => ({
+    key: c.key, pattern: c.pattern, type: c.type, rank: i + 1, score: c.score, label: LBL5[c.type], property: c.property,
+    why: c.why, chips: c.chips, arrival: c.arrival, buttons: c.buttons, noSkip: !!c.noSkip, decision: decLatest.get(c.key) || null,
+  }));
   return { ok: true, name: me.name, role: me.role, today: T, yesterday: Y, now: new Date(now).toISOString(), toThreePm: toThree,
     freshness: { lastSync: lastSync ? new Date(lastSync).toISOString() : null, stale },
     summary: { yesterdayCleans: yC.length, yesterdayChecked: yChecked },
     stuck: yC.filter((c) => onPhone.has(String(c.res))).length,
-    tasks, also };
+    tasks, items: flat, decisions, also };
 }
 function hrs(min: number) { const h = Math.floor(min / 60), m = min % 60; return min <= 0 ? "Past" : h ? `${h}h ${m}m` : `${m}m`; }
 
@@ -335,13 +369,21 @@ Deno.serve(async (req) => {
     if (route === "login") return json({ ok: true, name: me.name, role: me.role });
     if (route === "list") return json(await build(me));
     if (route === "act") {
-      const actions = ["opened", "skipped", "snoozed", "reason", "undo"];
+      const logActs = ["opened", "skipped", "snoozed", "reason"];
+      const decActs = ["approve", "edit", "suggest", "undo"];
       let action = String(body.action ?? "");
-      if (!actions.includes(action)) return json({ error: "Bad request." }, 400);
-      const key = String(body.key ?? "").slice(0, 60); if (!/^t[1-6]:[\w-]{1,40}$/.test(key)) return json({ error: "Bad request." }, 400);
+      if (![...logActs, ...decActs].includes(action)) return json({ error: "Bad request." }, 400);
+      const key = String(body.key ?? "").slice(0, 100);
+      if (!/^t[1-8](:[A-Za-z0-9._' #&+\/-]{1,60})+$/.test(key)) return json({ error: "Bad request." }, 400);
       // Safety floor: after 1pm an item with guests arriving today can be snoozed, not skipped.
       if (action === "skipped" && body.noSkip === true) action = "snoozed";
       const T = sydDate(Date.now());
+      const note = ["approve", "edit", "suggest"].includes(action) ? String(body.note ?? body.reason ?? "").replace(/\s+/g, " ").trim().slice(0, 400) || null : null;
+      if (decActs.includes(action)) {
+        const { error } = await sb.from("qa_today_decisions").insert({ day: T, who: me.name, role: me.role, item_key: key, pattern: String(body.pattern ?? "").slice(0, 40) || null,
+          type: Number(body.type) || null, rank: Number(body.rank) || null, action, note, test: false });
+        return error ? json({ error: "Could not save." }, 500) : json({ ok: true, action, stored: "server" });
+      }
       const { error } = await sb.from("qa_today_log").insert({ day: T, who: me.name, role: me.role, item_key: key, pattern: String(body.pattern ?? "").slice(0, 40) || null,
         type: Number(body.type) || null, rank: Number(body.rank) || null, score: Number(body.score) || null, action,
         reason: action === "reason" ? String(body.reason ?? "").replace(/\s+/g, " ").trim().slice(0, 300) || null : null, next_screen: String(body.next ?? "").slice(0, 20) || null });

@@ -1,9 +1,11 @@
 /* PHH Clean Check - "Today" tab (2 Dec 2026, Ian). STAGING. Shared by office.html (first tab, Bella and admin codes)
    and manager.html (first tab, manager code). Grouped daily tasks (five kinds plus "Guest risks this week",
    plus screen/print and consumables when the staging API returns them), ranked by their most urgent item.
-   Data: today-api-staging. Nothing here sends a message, closes a card or changes HomHero: buttons open the
-   existing screens. Skip / Snooze / "Why not urgent?" are logged so the list can learn. Approve / Edit /
-   Suggest / Undo are saved on the staging server (qa_today_decisions) with a local fallback.
+   Data: today-api-staging. A copyable daily update (counts only, nothing sent) and a "Look here first"
+   list of problem or low-review properties sit above the tasks. Nothing here sends a message, closes a
+   card or changes HomHero: buttons open the existing screens. Skip / Snooze / "Why not urgent?" are
+   logged so the list can learn. Approve / Edit / Suggest / Undo are saved on the staging server
+   (qa_today_decisions) with a local fallback.
    Use: PHHToday.load(containerElement, code) */
 (function(){
   "use strict";
@@ -43,12 +45,49 @@
     ".td-grey{color:#8b979e;font-size:12px;margin-top:8px}.td-err{color:#c2412f}" +
     ".td-toast{background:#26323a;color:#fff;border-radius:6px;padding:8px 12px;font-size:13px;margin:0 0 10px;display:flex;gap:10px;align-items:center}" +
     ".td-toast button{background:none;border:1px solid rgba(255,255,255,.6);color:#fff;border-radius:4px;padding:2px 8px;font:inherit;cursor:pointer}" +
-    ".td-drf{margin-top:8px;border-top:1px dashed #e1e5e7;padding-top:8px}.td-dt{font-size:12px;color:#5d6b73;margin:0 0 4px}.td-tx{background:#e6f5f3;border-radius:6px;padding:8px 10px;font-size:13px;white-space:pre-wrap}.td-drf textarea,.td-drf input{width:100%;box-sizing:border-box;font:inherit;border:1px solid #e1e5e7;border-radius:4px;padding:6px 8px;margin-top:6px}.td-dr{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;align-items:center}.td-st{font-size:12px;color:#23807a;font-weight:500}@media (max-width:560px){.td-quiet{margin-left:0;width:100%}.td-items li{flex-wrap:wrap}}";
+    ".td-drf{margin-top:8px;border-top:1px dashed #e1e5e7;padding-top:8px}.td-dt{font-size:12px;color:#5d6b73;margin:0 0 4px}.td-tx{background:#e6f5f3;border-radius:6px;padding:8px 10px;font-size:13px;white-space:pre-wrap}.td-drf textarea,.td-drf input{width:100%;box-sizing:border-box;font:inherit;border:1px solid #e1e5e7;border-radius:4px;padding:6px 8px;margin-top:6px}.td-dr{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;align-items:center}.td-st{font-size:12px;color:#23807a;font-weight:500}.td-copy,.td-look{background:#fff;border:1px solid #e1e5e7;border-radius:6px;padding:14px 16px;margin-bottom:14px}.td-copy .td-bar,.td-look .td-bar{margin:0 0 6px}.td-pre{margin:8px 0 0;padding:10px 12px;background:#f4f5f5;border-radius:6px;font:13px/1.45 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;color:#26323a}.td-look ol{list-style:none;margin:8px 0 0;padding:0}.td-look li{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-top:1px solid #eef1f2}.td-look li:first-child{border-top:0;padding-top:0}.td-look .td-why{color:#5d6b73;font-size:13px;margin:2px 0 0}.td-look a{color:#23807a;font-weight:500;text-decoration:none;white-space:nowrap;font-size:13px;margin-left:auto}.td-note{color:#5d6b73;font-size:12px;margin:0}@media (max-width:560px){.td-quiet{margin-left:0;width:100%}.td-items li{flex-wrap:wrap}}";
   var styled = false, timer = null;
   function el(t, c, x){ var e = document.createElement(t); if(c) e.className = c; if(x !== undefined && x !== null) e.textContent = x; return e; }
   function hm(iso){ return new Date(iso).toLocaleTimeString("en-AU", { timeZone: TZ, hour:"numeric", minute:"2-digit" }); }
   function dlong(d){ return new Date(d + "T12:00:00Z").toLocaleDateString("en-AU", { timeZone:"UTC", weekday:"short", day:"numeric", month:"short" }); }
   function left(m){ var h = Math.floor(m / 60), mm = m % 60; return m <= 0 ? "past 3pm" : (h ? h + "h " + mm + "m" : mm + "m") + " left"; }
+  function taskCount(d, type){ var t = (d.tasks || []).find(function(x){ return x.type === type; }); return t && !t.hidden ? (t.count || 0) : 0; }
+  function briefText(d){
+    var s = d.summary || {}, lines = [];
+    lines.push("Housekeeping daily update — " + dlong(d.today) + " (Sydney)");
+    lines.push("");
+    lines.push("Yesterday: " + (s.yesterdayCleans ?? 0) + " cleans, " + (s.yesterdayChecked ?? 0) + " clean checks.");
+    if(s.yesterdayLowScores != null && s.lowScoresAddressed != null) lines.push("Low AI scores: " + s.lowScoresAddressed + " addressed, " + Math.max(0, s.yesterdayLowScores - s.lowScoresAddressed) + " still to action.");
+    else lines.push("Low AI scores still to action: " + taskCount(d, 3) + ".");
+    lines.push("Needs attention still open: " + (s.attentionOpen != null ? s.attentionOpen : taskCount(d, 2)) + ".");
+    lines.push("Consumables waiting 3+ days: " + (s.consumablesWaiting != null ? s.consumablesWaiting : taskCount(d, 8)) + ".");
+    lines.push("Unfinished cleans: " + (s.unfinishedCleans != null ? s.unfinishedCleans : taskCount(d, 1)) + ".");
+    var gr = s.guestRisks != null ? s.guestRisks : taskCount(d, 6);
+    if(gr) lines.push("Guest-risk items this week: " + gr + ".");
+    lines.push("");
+    lines.push("Counts only. Nothing was sent automatically.");
+    return lines.join("\n");
+  }
+  function lookFirstFrom(d){
+    if(d.lookFirst && d.lookFirst.length) return d.lookFirst;
+    var W = { "t6.low_review": 100, 3: 80, 7: 70, 2: 60, 4: 50, 1: 40 };
+    var R = { "t6.low_review": "Low guest review (last 7 days)", 3: "Low clean score yesterday", 7: "Screen or print photo yesterday", 2: "Needs attention yesterday", 4: "Missing photos yesterday", 1: "Unfinished clean" };
+    var map = {};
+    (d.tasks || []).forEach(function(t){
+      (t.items || []).forEach(function(it){
+        var kind = it.pattern === "t6.low_review" ? "t6.low_review" : (it.type || t.type);
+        if(!R[kind] || !it.property) return;
+        var row = map[it.property] || (map[it.property] = { property: it.property, reasons: [], pts: 0, href: (it.button && it.button.href) || (t.button && t.button.href) || "", arrival: false, kinds: {} });
+        if(!row.kinds[kind]){ row.kinds[kind] = true; row.reasons.push(R[kind]); row.pts += (W[kind] || 0); }
+        if(it.arrival) row.arrival = true;
+      });
+    });
+    return Object.keys(map).map(function(k){ return map[k]; }).map(function(r){
+      if(r.reasons.length >= 2){ r.reasons.push("Repeat issues"); r.pts += 40; }
+      if(r.arrival) r.pts += 30;
+      return r;
+    }).sort(function(a, b){ return b.pts - a.pts || a.property.localeCompare(b.property); }).slice(0, 8).map(function(r, i){ r.rank = i + 1; return r; });
+  }
 
   function load(box, code){
     if(!styled){ var st = el("style"); st.textContent = CSS; document.head.appendChild(st); styled = true; }
@@ -146,6 +185,38 @@
       h.appendChild(el("p", "", "Clean check data: live  |  HomHero clean list: " + (d.freshness.lastSync ? "synced " + hm(d.freshness.lastSync) : "not synced yet")));
       if(d.freshness.stale) h.appendChild(el("div", "td-stale", "HomHero clean list last synced " + hm(d.freshness.lastSync) + ". Today's assignments may be out of date."));
       box.appendChild(h);
+
+      var brief = briefText(d);
+      var copy = el("div", "td-copy"), cbar = el("div", "td-bar"); cbar.appendChild(el("b", "", "Daily update for leadership"));
+      var cb = el("button", "td-btn", "Copy"); cb.type = "button"; cbar.appendChild(cb); copy.appendChild(cbar);
+      copy.appendChild(el("p", "td-note", "Counts only. Copy and paste if you want to share it. Nothing is sent from here."));
+      var pre = el("pre", "td-pre", brief); copy.appendChild(pre);
+      cb.addEventListener("click", function(){
+        function ok(){ toast("Copied. Nothing was sent."); }
+        function fail(){ toast("Select the text and copy it."); }
+        if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(brief).then(ok, fail);
+        else { try{ var r = document.createRange(); r.selectNodeContents(pre); var sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r); document.execCommand("copy"); sel.removeAllRanges(); ok(); }catch(e){ fail(); } }
+      });
+      box.appendChild(copy);
+
+      var look = lookFirstFrom(d), lookBox = el("div", "td-look"), lbar = el("div", "td-bar");
+      lbar.appendChild(el("b", "", "Look here first")); lookBox.appendChild(lbar);
+      lookBox.appendChild(el("p", "td-note", "Problem or low-review properties, ranked from staging data. Property names only — no guest names, codes or addresses."));
+      if(!look.length) lookBox.appendChild(el("p", "td-grey", "No problem or low-review properties to highlight today."));
+      else {
+        var ol = el("ol");
+        look.forEach(function(row){
+          var li = el("li"); li.appendChild(el("div", "td-n", String(row.rank || "")));
+          var x = el("div", "x"); x.appendChild(el("div", "p", row.property));
+          x.appendChild(el("div", "td-why", (row.reasons || []).join(" · ") + (row.arrival ? " · Guests arriving today" : "")));
+          li.appendChild(x);
+          if(row.href){ var a = el("a", "", "Open"); a.href = row.href; li.appendChild(a); }
+          ol.appendChild(li);
+        });
+        lookBox.appendChild(ol);
+      }
+      box.appendChild(lookBox);
+
       var bar = el("div", "td-bar"); bar.appendChild(el("b", "", "Today's tasks")); var rb = el("button", "td-btn ghost", "Refresh"); rb.type = "button"; rb.addEventListener("click", refresh); bar.appendChild(rb); box.appendChild(bar);
       toastEl = el("div", "td-toast"); toastEl.hidden = true; box.appendChild(toastEl);
       d.tasks.forEach(function(t){ box.appendChild(t.count && !t.hidden ? taskCard(t) : clearRow(t)); });

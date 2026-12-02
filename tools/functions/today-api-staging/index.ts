@@ -4,12 +4,14 @@
 // NOTHING here sends a message, closes a Needs attention card, changes HomHero or acts on its own.
 // /act skip/snooze/opened/reason -> qa_today_log. /act approve/edit/suggest/undo -> qa_today_decisions
 // (so the Hub housekeeping manager AI can learn). No login codes stored. No guest names, codes or addresses returned.
-//   POST /list {code}  -> {ok, name, role, today, yesterday, now, toThreePm, freshness, summary, tasks, items, decisions, also, stuck}
+//   POST /list {code}  -> {ok, name, role, today, yesterday, now, toThreePm, freshness, summary, tasks, items, decisions, lookFirst, also, stuck}
 //   POST /act  {code, key, pattern, type, rank, score, action, reason?, note?, next?} -> {ok, action}
 // v2 (2 Dec, Ian): five daily tasks (one per kind of work, similar items grouped), shown as the first tab in the office.
 // v5 (2 Dec, Bella weekly catch-up): sixth task "Guest risks this week" (low reviews, busy multi-room properties, consumables waiting).
 // v6 (2 Dec, Ian): server-side Approve/Edit/Suggest/Undo; screen-photo task; consumables for Bella only (own task);
 //   HomHero-only holdouts stay in the housekeepers task, with a pointer to the Needs attention bulk clear (no send from here).
+// v7 (2 Dec, Ian WR-17 / WR-18): summary counts for a copyable daily update (nothing sent), and lookFirst
+//   (ranked problem / low-review properties; names only, no guest names, codes or addresses). Not deployed until Ian says so.
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
@@ -348,11 +350,52 @@ async function build(me: { name: string; role: string }) {
     key: c.key, pattern: c.pattern, type: c.type, rank: i + 1, score: c.score, label: LBL5[c.type], property: c.property,
     why: c.why, chips: c.chips, arrival: c.arrival, buttons: c.buttons, noSkip: !!c.noSkip, decision: decLatest.get(c.key) || null,
   }));
+
+  // WR-17 / WR-18 (2 Dec, Ian): counts for a copyable daily update, and a ranked "look here first" list.
+  // Built from data already loaded above. Property names only. No guest names, codes or addresses.
+  let yesterdayLowScores = 0, lowScoresAddressed = 0;
+  for (const c of yC) {
+    const sub = subOf.get(String(c.res)); if (!sub) continue;
+    const a: any = aiOf.get(String(sub.id)); if (!a || a.score == null || Number(a.score) > 2.5) continue;
+    yesterdayLowScores++;
+    const k = attn.get(String(c.res));
+    if (a.checked_at || (k && k.keys.every((x) => handled.has(x)))) lowScoresAddressed++;
+  }
+  const countOf = (t: number) => tasks.find((x) => x.type === t && !x.hidden)?.count ?? 0;
+  const TYPE_REASON: Record<number, { label: string; pts: number }> = {
+    1: { label: "Unfinished clean", pts: 40 },
+    2: { label: "Needs attention yesterday", pts: 60 },
+    3: { label: "Low clean score yesterday", pts: 80 },
+    4: { label: "Missing photos yesterday", pts: 50 },
+    7: { label: "Screen or print photo yesterday", pts: 70 },
+  };
+  const PAT_REASON: Record<string, { label: string; pts: number }> = {
+    "t6.low_review": { label: "Low guest review (last 7 days)", pts: 100 },
+  };
+  type Look = { property: string; reasons: string[]; pts: number; href: string; arrival: boolean; kinds: Set<string> };
+  const byProp = new Map<string, Look>();
+  for (const c of cands) {
+    const meta = PAT_REASON[c.pattern] || TYPE_REASON[c.type];
+    if (!meta || !c.property) continue;
+    const row = byProp.get(c.property) ?? { property: c.property, reasons: [], pts: 0, href: c.buttons[0]?.href || "", arrival: false, kinds: new Set() };
+    if (!row.kinds.has(meta.label)) { row.kinds.add(meta.label); row.reasons.push(meta.label); row.pts += meta.pts; }
+    if (c.arrival) row.arrival = true;
+    if (!row.href && c.buttons[0]?.href) row.href = c.buttons[0].href;
+    byProp.set(c.property, row);
+  }
+  for (const row of byProp.values()) {
+    if (row.reasons.length >= 2) { row.reasons.push("Repeat issues"); row.pts += 40; }
+    if (row.arrival) row.pts += 30;
+  }
+  const lookFirst = [...byProp.values()].sort((a, b) => b.pts - a.pts || a.property.localeCompare(b.property)).slice(0, 8)
+    .map((r, i) => ({ rank: i + 1, property: r.property, reasons: r.reasons, arrival: r.arrival, href: r.href }));
+
   return { ok: true, name: me.name, role: me.role, today: T, yesterday: Y, now: new Date(now).toISOString(), toThreePm: toThree,
     freshness: { lastSync: lastSync ? new Date(lastSync).toISOString() : null, stale },
-    summary: { yesterdayCleans: yC.length, yesterdayChecked: yChecked },
+    summary: { yesterdayCleans: yC.length, yesterdayChecked: yChecked, yesterdayLowScores, lowScoresAddressed,
+      attentionOpen: countOf(2), consumablesWaiting: countOf(8), unfinishedCleans: countOf(1), guestRisks: countOf(6) },
     stuck: yC.filter((c) => onPhone.has(String(c.res))).length,
-    tasks, items: flat, decisions, also };
+    tasks, items: flat, decisions, lookFirst, also };
 }
 function hrs(min: number) { const h = Math.floor(min / 60), m = min % 60; return min <= 0 ? "Past" : h ? `${h}h ${m}m` : `${m}m`; }
 

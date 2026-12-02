@@ -6,6 +6,7 @@
 // (qa_today_log) so Skip and Snooze work and later ranking can learn from it. No guest names, codes or addresses returned.
 //   POST /list {code}  -> {ok, name, role, today, yesterday, now, toThreePm, freshness, summary, tasks[5], also, stuck}
 // v2 (2 Dec, Ian): five daily tasks (one per kind of work, similar items grouped), shown as the first tab in the office.
+// v5 (2 Dec, Bella weekly catch-up): sixth task "Guest risks this week" (low reviews, busy multi-room properties, consumables waiting). LIVE 2 Dec (Ian: "go live").
 //   POST /act  {code, key, pattern, type, rank, score, action: opened|skipped|snoozed|reason|undo, reason?, next?} -> {ok}
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
@@ -44,7 +45,7 @@ async function who(code: unknown): Promise<{ name: string; role: "manager" | "of
 
 // Guest-facing words in a housekeeper note (damage, smell, pests, safety).
 const NOTE_RISK = /\b(damage|damaged|broken|smell|smelly|odou?r|pest|cockroach|roach|rat|mice|mouse|ant|ants|mould|mold|leak|leaking|unsafe|safety|hazard|flood|blocked)\b/i;
-const TYPE_BASE = [0, 5000, 4000, 3000, 2000, 1000];
+const TYPE_BASE = [0, 5000, 4000, 3000, 2000, 1000, 500];
 
 async function build(me: { name: string; role: string }) {
   const now = Date.now(), T = sydDate(now), Y = addDays(T, -1), TM = addDays(T, 1), hm = sydHM(now);
@@ -218,6 +219,63 @@ async function build(me: { name: string; role: string }) {
       buttons: [{ label: "Open their cleans", href: `${base}?date=${yNo.length ? Yd : T}&tab=cleans&who=${encodeURIComponent(name)}`, screen: "cleans" }], resList: yNo.map((c: any) => String(c.res)) });
   }
 
+  // Type 6 (Ian, Bella weekly catch-up 2 Dec): guest-facing risks for the week ahead. Read only, buttons open existing tabs.
+  //  a) listings with a low guest review in the last 7 days (overall under 80% or cleanliness 3 or less): next clean and who, and
+  //     whether a Feedback draft is waiting; b) busy multi-room properties (8+ cleans in the next 7 days, e.g. Bay & Beach Motel):
+  //     keys back in the lockbox and the keys photo every clean; c) consumables ready 3+ days and not collected.
+  const W7 = addDays(T, 6);
+  const { data: lowRv } = await sb.from("qa_reviews").select("id, listing_name, reservation_id, created_at, score_pct, clean_score")
+    .gte("created_at", new Date(now - 7 * 86400000).toISOString()).or("score_pct.lt.80,clean_score.lte.3").order("created_at", { ascending: false });
+  const rvRes = await inList("qa_cleans", "res, property_id, property_name", "res", (lowRv ?? []).map((r: any) => String(r.reservation_id)));
+  const propOfRes = new Map(rvRes.map((c: any) => [String(c.res), c]));
+  const rvProps = [...new Set(rvRes.map((c: any) => String(c.property_id)).filter(Boolean))];
+  const ahead = (await inList("qa_cleans", "res, property_id, property_name, clean_date, cleaner_name, hh_status", "property_id", rvProps, (q) => q.gte("clean_date", T).lte("clean_date", W7).order("clean_date")))
+    .filter((c: any) => !DEAD.has(c.hh_status) && !String(c.res || "").startsWith("TEST-"));
+  const { data: fbDrafts } = await sb.from("qa_hk_feedback").select("property_name").eq("status", "draft").or("test.is.null,test.eq.false");
+  const hasDraft = new Set((fbDrafts ?? []).map((f: any) => String(f.property_name)));
+  const seenRv = new Set<string>();
+  for (const r of lowRv ?? []) {
+    const pc: any = propOfRes.get(String(r.reservation_id)); const pid = pc ? String(pc.property_id) : "";
+    const pname = pc ? String(pc.property_name) : String(r.listing_name ?? "").split(" - ")[0];
+    if (seenRv.has(pid || pname)) continue; seenRv.add(pid || pname);
+    const nx: any = pid ? ahead.find((c: any) => String(c.property_id) === pid) : null;
+    const ov = r.score_pct == null ? null : Number(r.score_pct), cl = r.clean_score == null ? null : Number(r.clean_score);
+    const draft = hasDraft.has(pname);
+    const sev = (ov !== null && ov <= 40) || (cl !== null && cl <= 2);
+    cands.push({ key: "t6:rv:" + (pid || pname), pattern: "t6.low_review", type: 6, pts: 400 + (sev ? 300 : 0) + (nx ? (nx.clean_date === T ? 200 : nx.clean_date === TM ? 150 : 50) : 0), property: pname,
+      why: `Low guest review on ${dshort(sydDate(Date.parse(r.created_at)))}${ov !== null ? " (" + ov + "%" + (cl !== null ? ", cleanliness " + cl + "/5" : "") + ")" : ""}.` +
+        (nx ? ` Next clean ${nx.clean_date === T ? "today" : nx.clean_date === TM ? "tomorrow" : dshort(nx.clean_date)}${nx.cleaner_name ? " (" + hkName(nx.cleaner_name) + ")" : ""}.` : " No clean in the next 7 days.") +
+        (draft ? " A feedback draft is waiting in Feedback." : ""),
+      chips: [sev ? "At risk" : "Low review", nx && (nx.clean_date === T || nx.clean_date === TM) ? "Clean " + (nx.clean_date === T ? "today" : "tomorrow") : ""].filter(Boolean), arrival: false, since: Date.parse(r.created_at),
+      buttons: [draft ? { label: "Open Feedback", href: base + "?tab=fb", screen: "fb" } : { label: "Open Reviews", href: base + "?tab=reviews", screen: "reviews" }] });
+  }
+  const wk: any[] = [];
+  for (let i = 0; i < 5; i++) {
+    const { data } = await sb.from("qa_cleans").select("res, property_id, property_name, clean_date, cleaner_name, hh_status").gte("clean_date", T).lte("clean_date", W7).order("res").range(i * 1000, i * 1000 + 999);
+    wk.push(...(data ?? [])); if (!data || data.length < 1000) break;
+  }
+  const grpOf = (n: string) => String(n || "").replace(/\s*[-–]\s*.*$/, "").replace(/\s+(room|unit|apt|apartment|villa|cabin)?\s*#?\d+[A-Za-z]?$/i, "").trim();
+  const groups = new Map<string, { n: number; props: Set<string>; hks: Set<string>; today: number }>();
+  for (const c of wk) {
+    if (DEAD.has(c.hh_status) || String(c.res || "").startsWith("TEST-") || isTestName(c.property_name)) continue;
+    const g = grpOf(c.property_name); const x = groups.get(g) ?? { n: 0, props: new Set(), hks: new Set(), today: 0 };
+    x.n++; x.props.add(String(c.property_id)); if (c.cleaner_name) x.hks.add(hkName(c.cleaner_name)); if (c.clean_date === T) x.today++; groups.set(g, x);
+  }
+  for (const [g, x] of groups) {
+    if (x.props.size < 3 || x.n < 8) continue;
+    cands.push({ key: "t6:busy:" + g, pattern: "t6.busy_property", type: 6, pts: 200 + Math.min(300, x.n * 5), property: g,
+      why: `${x.n} cleans in the next 7 days across ${x.props.size} rooms${x.hks.size ? " (" + [...x.hks].slice(0, 3).join(", ") + ")" : ""}. Keys back in the lockbox and the keys photo on every clean.`,
+      chips: [x.today ? x.today + " today" : "Next 7 days"], arrival: false, since: now, buttons: [{ label: "Open Schedule", href: base + "?tab=sched", screen: "sched" }] });
+  }
+  const { data: cons } = await sb.from("qa_consumables").select("run_id, property_name, hk_name, labelled_at").or("test.is.null,test.eq.false").is("picked_up_at", null).is("missing_at", null).not("labelled_at", "is", null)
+    .lte("labelled_at", new Date(now - 3 * 86400000).toISOString()).order("labelled_at");
+  for (const c of cons ?? []) {
+    const days = Math.floor((now - Date.parse(c.labelled_at)) / 86400000);
+    cands.push({ key: "t6:cons:" + c.run_id, pattern: "t6.consumables_waiting", type: 6, pts: Math.min(300, days * 40), property: String(c.property_name),
+      why: `Consumables ready ${days} days and not collected${c.hk_name ? " (" + hkName(c.hk_name) + ")" : ""}.`, chips: ["Waiting " + days + " days"], arrival: false, since: Date.parse(c.labelled_at),
+      buttons: [{ label: "Open Consumables", href: base + "?tab=cons", screen: "cons" }] });
+  }
+
   // v2 (2 Dec, Ian): five daily tasks, one per kind of work, similar items grouped into one task. Always all five,
   // ranked by their most urgent item; a task with nothing in it shows as clear at the bottom.
   const { data: log } = await sb.from("qa_today_log").select("item_key, action, at").eq("day", T).eq("who", me.name).order("at");
@@ -233,10 +291,11 @@ async function build(me: { name: string; role: string }) {
     2: { title: "Clear Needs attention", todo: "Open cards from yesterday's cleans. Work them in Needs attention (Do this for me can sort them first). Guests arriving today go first.", button: { label: "Open Needs attention", href: base + "?tab=attention", screen: "attention" } },
     3: { title: "Action low AI scores", todo: "Yesterday's clean checks the AI scored under 3 that nobody has actioned yet. Open the photos, mark AI was right or AI was wrong, and get anything real fixed today.", button: { label: "Open yesterday's cleans", href: `${base}?date=${Y}&tab=cleans`, screen: "cleans" } },
     4: { title: "Sort missing photos", todo: "Photos from yesterday's clean checks that never arrived, and \"not at this property\" items waiting for your decision.", button: { label: "Open yesterday's cleans", href: `${base}?date=${Y}&tab=cleans`, screen: "cleans" } },
+    6: { title: "Guest risks this week", todo: "Listings with a low guest review in the last 7 days (who cleans next, any feedback draft waiting), busy multi-room properties where keys and the keys photo matter every clean, and consumables waiting to be collected.", button: { label: "Open Reviews", href: base + "?tab=reviews", screen: "reviews" } },
     5: { title: "Housekeepers who need a nudge", todo: "Housekeepers in the rollout who should have started but haven't signed in, the newest batch in their first days, new starters who look stuck, anyone switching between HomHero and Clean Check, and anyone with yesterday's cleans unchecked. Follow up through Housekeepers (Marson for codes and sign-in).", button: { label: "Open Housekeepers", href: base + "?tab=hk", screen: "hk" } },
   };
-  const LBL5 = ["", "NOT DONE", "NEEDS ATTENTION", "AI UNDER 3", "MISSING PHOTOS", "HOUSEKEEPERS"];
-  const tasks = [1, 2, 3, 4, 5].map((t) => {
+  const LBL5 = ["", "NOT DONE", "NEEDS ATTENTION", "AI UNDER 3", "MISSING PHOTOS", "HOUSEKEEPERS", "GUEST RISKS"];
+  const tasks = [1, 2, 3, 4, 5, 6].map((t) => {
     const its = items.filter((c) => c.type === t);
     const key = "t" + t + ":all", hs = hiddenState(key), arrival = its.some((c) => c.arrival);
     return { key, type: t, label: LBL5[t], title: TASKS[t].title, todo: TASKS[t].todo, button: TASKS[t].button, pattern: "task" + t,
@@ -279,7 +338,7 @@ Deno.serve(async (req) => {
       const actions = ["opened", "skipped", "snoozed", "reason", "undo"];
       let action = String(body.action ?? "");
       if (!actions.includes(action)) return json({ error: "Bad request." }, 400);
-      const key = String(body.key ?? "").slice(0, 60); if (!/^t[1-5]:[\w-]{1,40}$/.test(key)) return json({ error: "Bad request." }, 400);
+      const key = String(body.key ?? "").slice(0, 60); if (!/^t[1-6]:[\w-]{1,40}$/.test(key)) return json({ error: "Bad request." }, 400);
       // Safety floor: after 1pm an item with guests arriving today can be snoozed, not skipped.
       if (action === "skipped" && body.noSkip === true) action = "snoozed";
       const T = sydDate(Date.now());

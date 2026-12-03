@@ -2,7 +2,8 @@
 // Backs the "Today" tab (staging/today.js in office.html and manager.html): the daily tasks for the housekeeping manager and office.
 // Who: codes in qa_app_config.manager_codes, admin office codes, and office codes listed in qa_app_config.today_staff.
 // NOTHING here sends a message, closes a Needs attention card, changes HomHero or acts on its own.
-// /act skip/snooze/opened/reason -> qa_today_log. /act approve/edit/suggest/undo -> qa_today_decisions
+// /act opened/reason -> qa_today_log. /act approve/edit/suggest -> qa_today_decisions.
+// v11 (4 Dec, Ian "2: yes"): done/skip/snooze/undo -> BOTH qa_today_decisions (so the Hub HKM AI learns) and qa_today_log (hide state).
 // (so the Hub housekeeping manager AI can learn). No login codes stored. No guest names, codes or addresses returned.
 //   POST /list {code}  -> {ok, name, role, today, yesterday, now, toThreePm, freshness, summary, tasks, items, decisions, lookFirst, also, stuck}
 //   POST /act  {code, key, pattern, type, rank, score, action, reason?, note?, next?} -> {ok, action}
@@ -328,15 +329,15 @@ async function build(me: { name: string; role: string }) {
   // ranked by their most urgent item; a task with nothing in it shows as clear at the bottom.
   const { data: log } = await sb.from("qa_today_log").select("item_key, action, at").eq("day", T).eq("who", me.name).order("at");
   const state = new Map<string, { action: string; at: number }>();
-  for (const l of log ?? []) { if (l.action === "skipped" || l.action === "snoozed") state.set(l.item_key, { action: l.action, at: Date.parse(l.at) }); if (l.action === "undo") state.delete(l.item_key); }
+  for (const l of log ?? []) { if (l.action === "skipped" || l.action === "snoozed" || l.action === "done") state.set(l.item_key, { action: l.action, at: Date.parse(l.at) }); if (l.action === "undo") state.delete(l.item_key); }
   const { data: decRows } = await sb.from("qa_today_decisions").select("item_key, action, note, at").eq("day", T).eq("who", me.name).eq("test", false).order("at");
   const decLatest = new Map<string, { action: string; note: string | null; at: string }>();
   for (const d of decRows ?? []) {
     if (d.action === "undo") decLatest.delete(d.item_key);
-    else decLatest.set(d.item_key, { action: d.action, note: d.note ?? null, at: d.at });
+    else if (["approve", "edit", "suggest"].includes(d.action)) decLatest.set(d.item_key, { action: d.action, note: d.note ?? null, at: d.at });
   }
   const decisions = [...decLatest.entries()].map(([item_key, v]) => ({ item_key, action: v.action, note: v.note, at: v.at }));
-  const hiddenState = (k: string) => { const s = state.get(k); return !s ? null : s.action === "skipped" ? "skipped" : now - s.at < 3600000 ? "snoozed" : null; };
+  const hiddenState = (k: string) => { const s = state.get(k); return !s ? null : s.action === "skipped" ? "skipped" : s.action === "done" ? "done" : now - s.at < 3600000 ? "snoozed" : null; };
 
   const scored = cands.map((c) => ({ ...c, score: TYPE_BASE[c.type] + Math.min(999, c.pts) }))
     .sort((a, b) => b.score - a.score || Number(b.arrival) - Number(a.arrival) || a.since - b.since || String(a.key).localeCompare(String(b.key)));
@@ -446,20 +447,28 @@ Deno.serve(async (req) => {
       return error ? json({ error: "Could not save." }, 500) : json({ ok: true });
     }
     if (route === "act") {
-      const logActs = ["opened", "skipped", "snoozed", "reason"];
-      const decActs = ["approve", "edit", "suggest", "undo"];
+      const logActs = ["opened", "reason"];
+      const decActs = ["approve", "edit", "suggest"];
+      const bothActs = ["done", "skipped", "snoozed", "undo"]; // saved for learning AND for the hide state
       let action = String(body.action ?? "");
-      if (![...logActs, ...decActs].includes(action)) return json({ error: "Bad request." }, 400);
+      if (![...logActs, ...decActs, ...bothActs].includes(action)) return json({ error: "Bad request." }, 400);
       const key = String(body.key ?? "").slice(0, 100);
       if (!/^t[1-8](:[A-Za-z0-9._' #&+\/-]{1,60})+$/.test(key)) return json({ error: "Bad request." }, 400);
       // Safety floor: after 1pm an item with guests arriving today can be snoozed, not skipped.
       if (action === "skipped" && body.noSkip === true) action = "snoozed";
       const T = sydDate(Date.now());
       const note = ["approve", "edit", "suggest"].includes(action) ? String(body.note ?? body.reason ?? "").replace(/\s+/g, " ").trim().slice(0, 400) || null : null;
+      const dec = { day: T, who: me.name, role: me.role, item_key: key, pattern: String(body.pattern ?? "").slice(0, 40) || null,
+        type: Number(body.type) || null, rank: Number(body.rank) || null, action, note, test: false };
       if (decActs.includes(action)) {
-        const { error } = await sb.from("qa_today_decisions").insert({ day: T, who: me.name, role: me.role, item_key: key, pattern: String(body.pattern ?? "").slice(0, 40) || null,
-          type: Number(body.type) || null, rank: Number(body.rank) || null, action, note, test: false });
+        const { error } = await sb.from("qa_today_decisions").insert(dec);
         return error ? json({ error: "Could not save." }, 500) : json({ ok: true, action, stored: "server" });
+      }
+      if (bothActs.includes(action)) {
+        const { error: e1 } = await sb.from("qa_today_decisions").insert(dec);
+        const { error: e2 } = await sb.from("qa_today_log").insert({ day: T, who: me.name, role: me.role, item_key: key, pattern: dec.pattern,
+          type: dec.type, rank: dec.rank, score: Number(body.score) || null, action, reason: null, next_screen: null });
+        return e1 || e2 ? json({ error: "Could not save." }, 500) : json({ ok: true, action, stored: "server" });
       }
       const { error } = await sb.from("qa_today_log").insert({ day: T, who: me.name, role: me.role, item_key: key, pattern: String(body.pattern ?? "").slice(0, 40) || null,
         type: Number(body.type) || null, rank: Number(body.rank) || null, score: Number(body.score) || null, action,

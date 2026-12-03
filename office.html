@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en-AU"><head><meta charset="utf-8"><meta name="phh-build" content="20261202060937"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<html lang="en-AU"><head><meta charset="utf-8"><meta name="phh-build" content="20261203003048"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <meta name="referrer" content="no-referrer">
 <link rel="manifest" href="manifest.webmanifest">
@@ -950,6 +950,7 @@ html,body{overflow-x:clip}
         </div>
         <div class="cv-row"><strong style="font-size:13px">Who to ask</strong> <button class="btn ghost small" type="button" id="cvLocal">Tick everyone who works in this suburb</button> <button class="btn ghost small" type="button" id="cvNone">Clear</button></div>
         <div class="cv-hks" id="cvHks"></div>
+        <label class="cv-slack" style="display:flex;gap:8px;align-items:flex-start;margin:10px 0;font-size:14px"><input type="checkbox" id="cvSlack" checked style="margin-top:3px"> <span><strong>Also post in Slack #phh-housekeeping</strong> (every housekeeper sees it, in the usual "Housekeeping Cover Shift Needed" format). Replies come back in the Slack thread; pick that person below with "Someone who said yes in Slack".</span></label>
         <button class="btn" type="button" id="cvAsk">Ask for cover</button>
       </div>
       <p class="msg" id="cvFormMsg"></p>
@@ -3379,7 +3380,8 @@ html,body{overflow-x:clip}
   $("wnQ").addEventListener("input", function(){ WN.q = this.value.trim().toLowerCase(); wnRender(); });
 
   /* ---------- Cover shifts (13 Nov 2026, staging). cover-api: office asks, housekeepers answer in the app, office picks. ---------- */
-  var COVER_API = "https://rxhpnowszmetjxbwylil.supabase.co/functions/v1/cover-api";
+  /* 3 Dec 2026: URL split so the PHH web address doesn't route it through the WordPress proxy (which has no cover-api: "Not found."). Live: cover-api v1.3 (Slack post). */
+  var COVER_API = "https://rxhpnowszmetjxbwylil" + ".supabase.co/functions/v1/cover-api";
   var CV = { cands:null, board:null };
   function cvPost(route, body){
     body = body || {}; body.code = CODE; if(TEST) body.test = true;
@@ -3416,13 +3418,16 @@ html,body{overflow-x:clip}
   }
   function cvAsk(){
     var res = $("cvClean").value, to = [].slice.call(document.querySelectorAll("#cvHks input:checked")).map(function(x){ return x.value; });
-    if(!res || !to.length){ $("cvFormMsg").className = "msg err"; $("cvFormMsg").textContent = "Pick the clean and at least one housekeeper."; return; }
+    var slack = $("cvSlack").checked;
+    if(!res || (!to.length && !slack)){ $("cvFormMsg").className = "msg err"; $("cvFormMsg").textContent = "Pick the clean, then tick at least one housekeeper or post it in Slack."; return; }
     var b = $("cvAsk"); b.disabled = true; b.textContent = "Asking...";
-    cvPost("create", { res:res, fee: $("cvFee").value === "" ? null : Number($("cvFee").value), note: $("cvNote").value, to: to }).then(function(j){
-      $("cvFormMsg").className = "msg"; $("cvFormMsg").textContent = "Asked " + j.asked + (j.asked === 1 ? " housekeeper" : " housekeepers") + ", " + j.pinged + " by phone notification" + (j.trial ? " (trial: test phones only)" : "") + ". The rest see it in the app.";
+    cvPost("create", { res:res, fee: $("cvFee").value === "" ? null : Number($("cvFee").value), note: $("cvNote").value, to: to, slack: slack }).then(function(j){
+      $("cvFormMsg").className = "msg"; $("cvFormMsg").textContent = (j.asked ? "Asked " + j.asked + (j.asked === 1 ? " housekeeper" : " housekeepers") + ", " + j.pinged + " by phone notification" + (j.trial ? " (trial: test phones only)" : "") + ". The rest see it in the app. " : "") + (j.slack ? j.slack : "");
       $("cvForm").hidden = true; $("cvFee").value = ""; $("cvNote").value = ""; cvLoadCleans(); cvBoard();
     }).catch(function(e){ $("cvFormMsg").className = "msg err"; $("cvFormMsg").textContent = e.message; }).then(function(){ b.disabled = false; b.textContent = "Ask for cover"; });
   }
+  var CV_PEOPLE = null;
+  function cvPeople(){ if(!CV_PEOPLE) CV_PEOPLE = cvPost("people", {}).then(function(j){ return j.people || []; }).catch(function(){ CV_PEOPLE = null; return []; }); return CV_PEOPLE; }
   function cvWhen(t){ return t ? new Date(t).toLocaleString("en-AU", { timeZone:"Australia/Sydney", weekday:"short", day:"numeric", month:"short", hour:"numeric", minute:"2-digit" }).replace(",", "").replace(/\s?(am|pm)/i, function(x){ return x.trim().toLowerCase(); }) : ""; }
   function cvBoard(){
     $("cvMsg").className = "msg"; if(!CV.board) $("cvMsg").textContent = "Loading...";
@@ -3438,6 +3443,7 @@ html,body{overflow-x:clip}
       var h = el("h3", "", r.property + ", " + r.day); h.appendChild(el("span", "cv-st " + r.status, r.status === "open" ? "Waiting" : r.status === "assigned" ? "Covered" : "Cancelled")); if(r.test) h.appendChild(el("span", "sub", " (test)")); d.appendChild(h);
       d.appendChild(el("div", "cv-sum", [r.address || r.suburb, r.backToBack ? "BACK TO BACK" : "not back to back", r.guests ? r.guests + " guests" : "", r.fee ? r.fee : "no fee given", "was " + (r.prevCleaner || "unassigned"), "asked by " + r.createdBy + " " + cvWhen(r.createdAt)].filter(Boolean).join(" | ")));
       if(r.note) d.appendChild(el("div", "cv-sum", "Note: " + r.note));
+      if(r.slack) d.appendChild(el("div", "cv-hh " + (r.slack === "posted" ? "good" : r.slack === "failed" ? "bad" : ""), r.slack === "posted" ? "Posted in Slack #phh-housekeeping" + (r.slackNote ? " (" + r.slackNote.replace(/^Posted /, "") + ")" : "") + ". Check the thread for replies." : r.slack === "failed" ? "Couldn't post in Slack: " + (r.slackNote || "") + ". Post it by hand." : "Posting in Slack #phh-housekeeping (within 2 minutes)."));
       if(r.status === "assigned"){
         d.appendChild(el("div", "cv-sum", "Given to " + r.assignedName + " by " + r.assignedBy + " " + cvWhen(r.assignedAt) + "."));
         var cls = r.hhStatus === "done" ? "good" : (r.hhStatus === "failed" || (r.hhStatus === "skipped" && !r.test)) ? "bad" : "";
@@ -3463,8 +3469,22 @@ html,body{overflow-x:clip}
       });
       d.appendChild(ul);
       if(r.status === "open"){
+        /* 3 Dec: someone who said yes in the Slack thread (not asked in the app). */
+        var ow = el("div", "cv-row"); ow.style.marginTop = "8px"; ow.style.alignItems = "center";
+        var os = el("select"); os.appendChild(Object.assign(el("option", "", "Someone who said yes in Slack..."), { value: "" })); os.style.minWidth = "240px";
+        var asked = {}; r.answers.forEach(function(a){ asked[a.id] = 1; });
+        cvPeople().then(function(ps){ ps.forEach(function(p){ if(asked[p.id]) return; var o = el("option", "", p.name); o.value = p.id; os.appendChild(o); }); });
+        var ob = el("button", "btn small ghost", "Pick"); ob.type = "button";
+        ob.addEventListener("click", function(){
+          var id = os.value, nm = os.options[os.selectedIndex] ? os.options[os.selectedIndex].text : "";
+          if(!id){ alert("Choose who said yes in Slack."); return; }
+          if(!confirm("Give " + r.property + " on " + r.day + " to " + nm + "?\n\nThis changes the cleaner on that clean in HomHero and lets " + nm + " know.")) return;
+          ob.disabled = true; ob.textContent = "Saving...";
+          cvPost("pick", { id:r.id, cleaner_id:id, outside:true }).then(function(){ cvBoard(); }).catch(function(e){ alert(e.message); ob.disabled = false; ob.textContent = "Pick"; cvBoard(); });
+        });
+        ow.appendChild(os); ow.appendChild(ob); d.appendChild(ow);
         var cb = el("button", "btn ghost small", "Cancel request"); cb.type = "button"; cb.style.marginTop = "8px";
-        cb.addEventListener("click", function(){ if(!confirm("Cancel this cover request? Nobody gets told.")) return; cvPost("cancel", { id:r.id }).then(cvBoard).catch(function(e){ alert(e.message); }); });
+        cb.addEventListener("click", function(){ if(!confirm(r.slack ? "Cancel this cover request? The Slack post gets a reply saying it's no longer needed." : "Cancel this cover request? Nobody gets told.")) return; cvPost("cancel", { id:r.id }).then(cvBoard).catch(function(e){ alert(e.message); }); });
         d.appendChild(cb);
       }
       list.appendChild(d);

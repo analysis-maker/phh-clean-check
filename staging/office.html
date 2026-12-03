@@ -575,7 +575,7 @@ html,body{overflow-x:clip}
   <button class="tab" role="tab" data-tab="sched" aria-selected="false">Schedule</button>
 </nav>
 
-<script src="today.js?v=1202o"></script>
+<script src="today.js?v=1204a"></script>
 <main>
   <p class="trial">AI photo review is on trial. Its scores and flags are pointers only: open the photos before acting on one, and tap "AI was right" or "AI was wrong" so we can tune it.</p>
   <div class="pushbox" id="pushbox" hidden></div>
@@ -4035,6 +4035,10 @@ window.phhAssets = function(host, post, opts){
       var ok = el("button", "btn small", it.kinds.indexOf("missed") >= 0 ? "Chased, handled" : "Handled"); ok.type = "button"; ok.addEventListener("click", function(){ done(null); });
       acts.appendChild(ok);
     }
+    /* Fixed marks (4 Dec 2026, Ian approved): one tap, saved as the handled note so the Hub housekeeping AI can learn. */
+    ["Supplies only", "Informational only"].forEach(function(m){ var mb = el("button", "btn ghost small", m); mb.type = "button";
+      mb.title = m === "Supplies only" ? "Only about supplies or consumables, nothing to fix in the clean. Marks it handled." : "For information only, no action needed. Marks it handled.";
+      mb.addEventListener("click", function(){ note.value = m + (note.value ? ": " + note.value : ""); done(null); }); acts.appendChild(mb); });
     var cst = el("button", "btn ghost small", "Send to CST"); cst.type = "button"; cst.title = "Hands this card to the customer service team (CST inbox) and marks it handled. Add a note first if it helps.";
     cst.addEventListener("click", function(){
       acts.querySelectorAll("button").forEach(function(b){ b.disabled = true; }); msg.textContent = "Sending...";

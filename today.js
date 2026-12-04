@@ -83,6 +83,7 @@
       var row = el("div", "td-row"), mb = el("a", "td-btn", t.button.label); mb.href = t.button.href;
       mb.addEventListener("click", function(e){ e.preventDefault(); go(t, t.button.href, t.button.screen); }); row.appendChild(mb);
       var q = el("div", "td-quiet");
+      var dn = el("button", "", "Done"); dn.type = "button"; dn.title = "Mark this task done for today (saved so the Hub housekeeping AI can learn)"; dn.addEventListener("click", function(){ act(t, "done").then(function(){ toast("Done for today: " + t.title + ".", t); refresh(); }); }); q.appendChild(dn); q.appendChild(document.createTextNode("\u00b7"));
       if(!t.noSkip){ var sk = el("button", "", "Skip today"); sk.type = "button"; sk.addEventListener("click", function(){ act(t, "skipped").then(function(){ toast("Skipped for today: " + t.title + ".", t); refresh(); }); }); q.appendChild(sk); q.appendChild(document.createTextNode("·")); }
       var sn = el("button", "", "Snooze 1h"); sn.type = "button"; sn.addEventListener("click", function(){ act(t, "snoozed").then(function(){ toast("Snoozed for an hour: " + t.title + ".", t); refresh(); }); }); q.appendChild(sn);
       q.appendChild(document.createTextNode("·"));
@@ -95,7 +96,7 @@
     }
     function clearRow(t){
       var r = el("div", "td-clear"); r.appendChild(el("div", "td-n", String(t.rank)));
-      var s = el("span"); s.appendChild(el("b", "", t.title)); s.appendChild(document.createTextNode(t.hidden ? (t.hidden === "skipped" ? ": skipped for today (" + t.count + ")" : ": snoozed (" + t.count + ")") : ": all clear"));
+      var s = el("span"); s.appendChild(el("b", "", t.title)); s.appendChild(document.createTextNode(t.hidden ? (t.hidden === "skipped" ? ": skipped for today (" + t.count + ")" : t.hidden === "done" ? ": done for today (" + t.count + ")" : ": snoozed (" + t.count + ")") : ": all clear"));
       r.appendChild(s);
       if(t.hidden){ var u = el("button", "", "Show again"); u.type = "button"; u.addEventListener("click", function(){ act(t, "undo").then(refresh); }); r.appendChild(u); }
       return r;

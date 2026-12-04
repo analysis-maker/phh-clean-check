@@ -12,7 +12,8 @@
 //   gets a ready draft. The office edits it, copies it and opens the housekeeper in Slack (qa_cleaner_codes.slack_id) to send it
 //   herself, so replies come to her. This function still sends nothing: /nudge only logs (qa_hk_nudges) so those cleans drop off.
 //   POST /nudge {code, cleanerId, res[], action: copied|slack, text} -> {ok}. LIVE 2 Dec (Ian: "go live") as today-api v3.
-//   POST /act  {code, key, pattern, type, rank, score, action: opened|skipped|snoozed|reason|undo, reason?, next?} -> {ok}
+//   POST /act  {code, key, pattern, type, rank, score, action: opened|skipped|snoozed|reason|undo|done, reason?, next?} -> {ok}
+// v4 (4 Dec, Ian "promote Clean Check"): "done" action (hides the task for the day like skip); done/skip/snooze/undo also saved to qa_today_decisions for Hub learning.
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
@@ -305,8 +306,8 @@ async function build(me: { name: string; role: string }) {
   // ranked by their most urgent item; a task with nothing in it shows as clear at the bottom.
   const { data: log } = await sb.from("qa_today_log").select("item_key, action, at").eq("day", T).eq("who", me.name).order("at");
   const state = new Map<string, { action: string; at: number }>();
-  for (const l of log ?? []) { if (l.action === "skipped" || l.action === "snoozed") state.set(l.item_key, { action: l.action, at: Date.parse(l.at) }); if (l.action === "undo") state.delete(l.item_key); }
-  const hiddenState = (k: string) => { const s = state.get(k); return !s ? null : s.action === "skipped" ? "skipped" : now - s.at < 3600000 ? "snoozed" : null; };
+  for (const l of log ?? []) { if (l.action === "skipped" || l.action === "snoozed" || l.action === "done") state.set(l.item_key, { action: l.action, at: Date.parse(l.at) }); if (l.action === "undo") state.delete(l.item_key); }
+  const hiddenState = (k: string) => { const s = state.get(k); return !s ? null : s.action === "skipped" ? "skipped" : s.action === "done" ? "done" : now - s.at < 3600000 ? "snoozed" : null; };
 
   const scored = cands.map((c) => ({ ...c, score: TYPE_BASE[c.type] + Math.min(999, c.pts) }))
     .sort((a, b) => b.score - a.score || Number(b.arrival) - Number(a.arrival) || a.since - b.since || String(a.key).localeCompare(String(b.key)));
@@ -369,13 +370,19 @@ Deno.serve(async (req) => {
       return error ? json({ error: "Could not save." }, 500) : json({ ok: true });
     }
     if (route === "act") {
-      const actions = ["opened", "skipped", "snoozed", "reason", "undo"];
+      const actions = ["opened", "skipped", "snoozed", "reason", "undo", "done"];
+      const alsoLearn = ["done", "skipped", "snoozed", "undo"]; // v4 (4 Dec, Ian): these are also saved to qa_today_decisions so the Hub housekeeping AI learns
       let action = String(body.action ?? "");
       if (!actions.includes(action)) return json({ error: "Bad request." }, 400);
       const key = String(body.key ?? "").slice(0, 60); if (!/^t[1-6]:[\w-]{1,40}$/.test(key)) return json({ error: "Bad request." }, 400);
       // Safety floor: after 1pm an item with guests arriving today can be snoozed, not skipped.
       if (action === "skipped" && body.noSkip === true) action = "snoozed";
       const T = sydDate(Date.now());
+      if (alsoLearn.includes(action)) {
+        const { error: e1 } = await sb.from("qa_today_decisions").insert({ day: T, who: me.name, role: me.role, item_key: key, pattern: String(body.pattern ?? "").slice(0, 40) || null,
+          type: Number(body.type) || null, rank: Number(body.rank) || null, action, note: null, test: false });
+        if (e1) console.error("learn save", e1.message); // never block the hide state if the learning copy fails
+      }
       const { error } = await sb.from("qa_today_log").insert({ day: T, who: me.name, role: me.role, item_key: key, pattern: String(body.pattern ?? "").slice(0, 40) || null,
         type: Number(body.type) || null, rank: Number(body.rank) || null, score: Number(body.score) || null, action,
         reason: action === "reason" ? String(body.reason ?? "").replace(/\s+/g, " ").trim().slice(0, 300) || null : null, next_screen: String(body.next ?? "").slice(0, 20) || null });

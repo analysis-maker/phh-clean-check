@@ -18,6 +18,10 @@
 //   gets a ready draft (item.msg). The office edits it, copies it and opens the housekeeper in Slack (qa_cleaner_codes.slack_id)
 //   to send it herself, so replies come to her. Still sends nothing: /nudge only logs (qa_hk_nudges) so those cleans drop off.
 //   POST /nudge {code, cleanerId, res[], action: copied|slack, text} -> {ok}
+// v12 (5 Dec, Clean Check "do it for me" A4 merged with B1): the task-5 HomHero-only nudge drafts now skip team jobs, known
+//   app-bug misses (Needs attention closed with a bug / sync / offline note) and cleans ticked under 6 hours ago (the offline
+//   outbox may still send). Already skipped: owner cleans, testers, TEST- bookings, no-signal phone checks (qa_phone_pending),
+//   housekeepers before their checks_from date. Still drafts only: the office copies it and sends from her own Slack.
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
@@ -235,11 +239,16 @@ async function build(me: { name: string; role: string }) {
       `When you can, please do your clean checks in the app (checklist and photos), as that's where we get the photos from now. ` +
       (never ? `If you haven't been able to get into the app yet, your code is in the welcome email from Professional Holiday Homes, or just let me know and I'll send it again. ` : `If anything stopped it working, just let me know and we'll sort it out. `) + `Thanks so much!`;
   };
+  const wkRes = wkC.map((c: any) => String(c.res));
+  const teamRes = new Set<string>((await inList("qa_team_jobs", "res", "res", wkRes)).map((x: any) => String(x.res)));
+  const bugRes = new Set<string>((await inList("qa_attn_done", "res, note", "res", wkRes)).filter((x: any) => /\b(bug|glitch|sync|synced|offline|app (issue|problem|fault))\b/i.test(String(x.note ?? ""))).map((x: any) => String(x.res)));
+  const fresh6 = new Intl.DateTimeFormat("sv-SE", { timeZone: TZ, dateStyle: "short", timeStyle: "short" }).format(new Date(Date.now() - 6 * 3600000));
+  const tooFresh = (c: any) => !!c.hh_cleaned_at && String(c.hh_cleaned_at).replace("T", " ").slice(0, 16) > fresh6;
   for (const k of codeRows) {
     const id = String(k.cleaner_id), name = hkName(k.cleaner_name), from = String(k.checks_from);
     const mine = wkC.filter((c: any) => String(c.cleaner_id) === id && String(c.clean_date) >= from);
     const checked = mine.filter((c: any) => wkSub.has(String(c.res))).length;
-    const hhList = mine.filter((c: any) => !wkSub.has(String(c.res)) && c.hh_cleaned_at && !onPhone.has(String(c.res))).sort((a: any, b: any) => String(a.clean_date).localeCompare(String(b.clean_date)));
+    const hhList = mine.filter((c: any) => !wkSub.has(String(c.res)) && c.hh_cleaned_at && !onPhone.has(String(c.res)) && !teamRes.has(String(c.res)) && !bugRes.has(String(c.res)) && !tooFresh(c)).sort((a: any, b: any) => String(a.clean_date).localeCompare(String(b.clean_date)));
     const hhOnly = hhList.length;
     const hhNew = hhList.filter((c: any) => !nudged.has(String(c.res)));
     const yMine = yC.filter((c: any) => String(c.cleaner_id) === id && inPilot(c));

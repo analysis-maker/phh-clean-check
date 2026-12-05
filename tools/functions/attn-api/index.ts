@@ -1,6 +1,6 @@
 // PHH Clean Check - attn-api v2 (LIVE 5 Dec 2026, Ian: "Everything now"). Same code as attn-api-staging v1. Rollback: index.v1.rollback.ts.
 // Changes from attn-api v1 (16 Nov):
-//  - Office-code lockout (qa_login_fails, source "attn"): 8 wrong codes from one IP in 15 minutes locks that IP for 15 minutes.
+//  - Lockout (qa_login_fails, source "attn"): 8 wrong tries of one code, or 30 from one IP, in 15 minutes (v3: per code, 5 Dec).
 //  - POST /handle_batch {code, items:[{res, keys[], note}]} (max 450 items, one per key from attn-auto-staging) -> {ok, done}: one upsert instead of 150 calls.
 //  - "With CST" / "Waiting on housekeeper" (qa_attn_states): a parked card leaves the open list until reopen_at, then comes back
 //    with state.reopened = true. Handling a card clears its state.
@@ -25,11 +25,24 @@ const corsFor = (req: Request) => {
 };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const ipOf = (req: Request) => String(req.headers.get("x-forwarded-for") ?? req.headers.get("cf-connecting-ip") ?? "").split(",")[0].trim().slice(0, 60) || "unknown";
-async function locked(ip: string) {
-  const { count } = await sb.from("qa_login_fails").select("id", { count: "exact", head: true }).eq("ip", ip).eq("source", "attn").gte("at", new Date(Date.now() - 15 * 60000).toISOString());
-  return (count ?? 0) >= 8;
+// Lockout (5 Dec, Ian: "fix the lockout to per code"): 8 wrong tries of the SAME code in 15 min lock that code; a loose 30-per-IP cap
+// stops brute force without locking the office Wi-Fi after a few typos. Codes are never stored: only an HMAC (keyed with the server secret).
+const LOCK_CODE = 8, LOCK_IP = 30, LOCK_MIN = 15;
+async function codeHash(c: string) {
+  if (!c) return null;
+  const k = await crypto.subtle.importKey("raw", new TextEncoder().encode(Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "x"), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const s = await crypto.subtle.sign("HMAC", k, new TextEncoder().encode("attn:" + c));
+  return [...new Uint8Array(s)].map((x) => x.toString(16).padStart(2, "0")).join("").slice(0, 40);
 }
-const noteFail = (ip: string) => sb.from("qa_login_fails").insert({ ip, source: "attn" });
+async function locked(ip: string, ch: string | null) {
+  const since = new Date(Date.now() - LOCK_MIN * 60000).toISOString();
+  const { count: ipN } = await sb.from("qa_login_fails").select("id", { count: "exact", head: true }).eq("ip", ip).eq("source", "attn").gte("at", since);
+  if ((ipN ?? 0) >= LOCK_IP) return true;
+  if (!ch) return false;
+  const { count: cN } = await sb.from("qa_login_fails").select("id", { count: "exact", head: true }).eq("code_hash", ch).eq("source", "attn").gte("at", since);
+  return (cN ?? 0) >= LOCK_CODE;
+}
+const noteFail = (ip: string, ch: string | null) => sb.from("qa_login_fails").insert({ ip, source: "attn", code_hash: ch });
 const isTestStaff = (n: string) => /^test/i.test(n);
 const sydDate = (ms: number) => new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Sydney" }).format(new Date(ms));
 const isOwner = (s: unknown) => /\(owners?\)/i.test(String(s ?? ""));
@@ -65,9 +78,10 @@ Deno.serve(async (req) => {
   let body: any = {};
   try { body = await req.json(); } catch { return fail("Bad request."); }
   const ip = ipOf(req);
-  if (await locked(ip)) return fail("Too many wrong codes. Wait 15 minutes, then try again.", 429);
+  const ch = await codeHash(String(body.code ?? "").replace(/\s+/g, ""));
+  if (await locked(ip, ch)) return fail("Too many wrong tries. Wait 15 minutes, then try again.", 429);
   const who = await staff(body.code);
-  if (!who) { await noteFail(ip); return fail("Sign in again with your office code.", 403); }
+  if (!who) { await noteFail(ip, ch); return fail("Sign in again with your office code.", 403); }
   const dry = isTestStaff(who.name);
   const clearState = (res: string[], by: string) => res.length ? sb.from("qa_attn_states").update({ cleared_at: new Date().toISOString(), cleared_by: by }).in("res", res).is("cleared_at", null) : null;
 

@@ -13,6 +13,7 @@
 //   herself, so replies come to her. This function still sends nothing: /nudge only logs (qa_hk_nudges) so those cleans drop off.
 //   POST /nudge {code, cleanerId, res[], action: copied|slack, text} -> {ok}. LIVE 2 Dec (Ian: "go live") as today-api v3.
 //   POST /act  {code, key, pattern, type, rank, score, action: opened|skipped|snoozed|reason|undo|done, reason?, next?} -> {ok}
+// v6 (5 Dec, Ian): master_staff (qa_app_config) always gets Today.
 // v5 (5 Dec, Ian "Everything now"): the HomHero-only nudge drafts skip team jobs, known app-bug / sync misses and cleans ticked under 6 hours ago.
 // v4 (4 Dec, Ian "promote Clean Check"): "done" action (hides the task for the day like skip); done/skip/snooze/undo also saved to qa_today_decisions for Hub learning.
 import { createClient } from "jsr:@supabase/supabase-js@2";
@@ -39,14 +40,16 @@ async function inList(table: string, cols: string, col: string, vals: string[], 
 async function who(code: unknown): Promise<{ name: string; role: "manager" | "office" } | null> {
   const c = String(code ?? "").replace(/\s+/g, "");
   if (!/^\d{4,10}$/.test(c)) return null;
-  const { data: cfg } = await sb.from("qa_app_config").select("key, value").in("key", ["manager_codes", "today_staff"]);
+  const { data: cfg } = await sb.from("qa_app_config").select("key, value").in("key", ["manager_codes", "today_staff", "master_staff"]);
   const mgr = (cfg ?? []).find((r: any) => r.key === "manager_codes")?.value;
   const hit = Array.isArray(mgr) ? (mgr as any[]).find((m) => String(m.code) === c) : null;
   if (hit) return { name: String(hit.name || "Housekeeping Manager"), role: "manager" };
   const extra = (cfg ?? []).find((r: any) => r.key === "today_staff")?.value;
   const allowed = new Set(Array.isArray(extra) ? (extra as any[]).map(String) : []);
   const { data: st } = await sb.from("qa_staff_codes").select("staff_name, active, view, admin").eq("code", c).maybeSingle();
-  if (st && st.active && String(st.view ?? "office") !== "maintenance" && (st.admin || allowed.has(c))) return { name: String(st.staff_name), role: "office" };
+  const masters = (cfg ?? []).find((r: any) => r.key === "master_staff")?.value;
+  const isMaster = !!st && Array.isArray(masters) && (masters as any[]).map(String).includes(String(st.staff_name));   // v6 (5 Dec, Ian): master sees everything
+  if (st && st.active && (isMaster || (String(st.view ?? "office") !== "maintenance" && (st.admin || allowed.has(c))))) return { name: String(st.staff_name), role: "office" };
   return null;
 }
 

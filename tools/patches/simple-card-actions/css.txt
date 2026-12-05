@@ -1,0 +1,16 @@
+/* 5 Dec 2026: simple card actions (Do this for me / Done / More) */
+.aq-acts2{margin-top:10px}
+.aq-row1{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.aq-links{display:inline-flex;gap:12px;margin-left:auto;font-size:13px}
+.aq-pick{margin-top:8px;padding:10px;background:var(--teal-soft);border-radius:6px}
+.aq-pick input{display:block;width:100%;box-sizing:border-box;font:inherit;font-size:14px;padding:8px 10px;border:1px solid var(--line);border-radius:4px;background:#fff}
+.aq-opts{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;align-items:center}
+.aq-x{border:0;background:none;color:var(--muted);cursor:pointer;font:inherit;font-size:13px}
+.aq-more{position:relative;display:inline-block}
+.aq-more>summary{list-style:none;display:inline-block}
+.aq-more>summary::-webkit-details-marker{display:none}
+.aq-menu{position:absolute;z-index:20;top:calc(100% + 4px);left:0;min-width:220px;background:#fff;border:1px solid var(--line);border-radius:6px;box-shadow:0 6px 18px rgba(0,0,0,.12);padding:4px 0}
+.aq-mi{display:block;width:100%;text-align:left;border:0;background:none;padding:10px 14px;font:inherit;font-size:14px;color:var(--ink);cursor:pointer}
+.aq-mi:hover{background:var(--teal-soft)}
+.aq-msg{display:block;margin-top:6px}
+@media (max-width:640px){.aq-links{margin-left:0;width:100%}.aq-row1 .btn{flex:1 1 auto}.aq-more{flex:1 1 auto}.aq-more>summary{width:100%;box-sizing:border-box;text-align:center}.aq-menu{left:auto;right:0}}

@@ -1,3 +1,10 @@
+// PHH Clean Check - attn-api v2 (LIVE 5 Dec 2026, Ian: "Everything now"). Same code as attn-api-staging v1. Rollback: index.v1.rollback.ts.
+// Changes from attn-api v1 (16 Nov):
+//  - Office-code lockout (qa_login_fails, source "attn"): 8 wrong codes from one IP in 15 minutes locks that IP for 15 minutes.
+//  - POST /handle_batch {code, items:[{res, keys[], note}]} (max 450 items, one per key from attn-auto-staging) -> {ok, done}: one upsert instead of 150 calls.
+//  - "With CST" / "Waiting on housekeeper" (qa_attn_states): a parked card leaves the open list until reopen_at, then comes back
+//    with state.reopened = true. Handling a card clears its state.
+//  - Test office codes (staff name starting "TEST") never write: handle / handle_batch / undo answer {ok, dry:true}.
 // PHH Clean Check - attn-api (16 Nov 2026, Bella via Ian): the office "Needs attention" queue. Every open item from the last
 // few days on one screen, across properties, one card per clean, each AI flag shown with the photo it came from, so nobody has
 // to open each clean and scroll the photos. One function for staging and live (the page decides who sees it). Office codes only.
@@ -17,6 +24,13 @@ const corsFor = (req: Request) => {
   return { "access-control-allow-origin": ORIGINS.includes(o) ? o : ORIGINS[0], "access-control-allow-methods": "POST, OPTIONS", "access-control-allow-headers": "content-type", "vary": "origin" };
 };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const ipOf = (req: Request) => String(req.headers.get("x-forwarded-for") ?? req.headers.get("cf-connecting-ip") ?? "").split(",")[0].trim().slice(0, 60) || "unknown";
+async function locked(ip: string) {
+  const { count } = await sb.from("qa_login_fails").select("id", { count: "exact", head: true }).eq("ip", ip).eq("source", "attn").gte("at", new Date(Date.now() - 15 * 60000).toISOString());
+  return (count ?? 0) >= 8;
+}
+const noteFail = (ip: string) => sb.from("qa_login_fails").insert({ ip, source: "attn" });
+const isTestStaff = (n: string) => /^test/i.test(n);
 const sydDate = (ms: number) => new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Sydney" }).format(new Date(ms));
 const isOwner = (s: unknown) => /\(owners?\)/i.test(String(s ?? ""));
 const isTester = (id: unknown, name: unknown) => /^TEST/i.test(String(id ?? "")) || String(id ?? "") === "*" || /^test/i.test(String(name ?? ""));
@@ -50,13 +64,41 @@ Deno.serve(async (req) => {
   const route = new URL(req.url).pathname.split("/").pop() ?? "";
   let body: any = {};
   try { body = await req.json(); } catch { return fail("Bad request."); }
+  const ip = ipOf(req);
+  if (await locked(ip)) return fail("Too many wrong codes. Wait 15 minutes, then try again.", 429);
   const who = await staff(body.code);
-  if (!who) return fail("Sign in again with your office code.", 403);
+  if (!who) { await noteFail(ip); return fail("Sign in again with your office code.", 403); }
+  const dry = isTestStaff(who.name);
+  const clearState = (res: string[], by: string) => res.length ? sb.from("qa_attn_states").update({ cleared_at: new Date().toISOString(), cleared_by: by }).in("res", res).is("cleared_at", null) : null;
+
+  if (route === "handle_batch") {
+    const items = (Array.isArray(body.items) ? body.items : []).slice(0, 450);
+    const now = new Date().toISOString(); const rows: any[] = []; const resDone: string[] = [];
+    for (const it of items) {
+      const res = String(it.res ?? "").slice(0, 40);
+      const keys = (Array.isArray(it.keys) ? it.keys : []).map(String).filter((k: string) => /^(ai|note|guests|missed):[\w-]{1,40}$/.test(k)).slice(0, 10);
+      if (!res || !keys.length) continue;
+      const note = String(it.note ?? "").replace(/\s+/g, " ").trim().slice(0, 300) || "Checked in the dashboard";
+      for (const k of keys) rows.push({ key: k, kind: k.split(":")[0], res, handled_by: who.name, handled_at: now, note });
+      if (!resDone.includes(res)) resDone.push(res);
+    }
+    if (dry) return json({ ok: true, dry: true, done: resDone.length });
+    if (!rows.length) return json({ ok: true, done: 0 });
+    const { error } = await sb.from("qa_attn_done").upsert(rows, { onConflict: "key", ignoreDuplicates: true });
+    if (error) return fail("Could not save. Try again.", 500);
+    for (const part of chunk(rows, 100)) {
+      const byNote = new Map<string, string[]>(); for (const r of part) byNote.set(r.note, [...(byNote.get(r.note) ?? []), r.key]);
+      for (const [note, keys] of byNote) await sb.from("qa_attention_posts").update({ handled_at: now, handled_by: who.name, handled_note: note }).in("key", keys).eq("test", false).not("posted_at", "is", null).is("handled_at", null);
+    }
+    await clearState(resDone, who.name);
+    return json({ ok: true, done: resDone.length, by: who.name, at: now });
+  }
 
   if (route === "handle" || route === "undo") {
     const res = String(body.res ?? "").slice(0, 40);
     if (!res) return fail("Bad request.");
     const now = new Date().toISOString();
+    if (dry) return json({ ok: true, dry: true, by: who.name, at: now });
     if (route === "undo") {
       const { data: rows } = await sb.from("qa_attn_done").select("key").eq("res", res);
       const keys = (rows ?? []).map((r: any) => r.key);
@@ -73,6 +115,7 @@ Deno.serve(async (req) => {
     const kindOf = (k: string) => k.split(":")[0];
     const { error } = await sb.from("qa_attn_done").upsert(keys.map((k: string) => ({ key: k, kind: kindOf(k), res, handled_by: who.name, handled_at: now, note })), { onConflict: "key", ignoreDuplicates: true });
     if (error) return fail("Could not save. Try again.", 500);
+    await clearState([res], who.name);
     // The same item posted in #cleancheck-attention gets marked too, so its thread shows "Handled by" (n8n, within 10 minutes).
     await sb.from("qa_attention_posts").update({ handled_at: now, handled_by: who.name, handled_note: note }).in("key", keys).eq("test", false).not("posted_at", "is", null).is("handled_at", null);
     const sid = String(body.submissionId ?? "");
@@ -135,15 +178,21 @@ Deno.serve(async (req) => {
   for (const d of doneRows) hOf.set(d.key, { by: d.handled_by, at: d.handled_at, note: d.note });
   const slackKeys = new Set(postRows.filter((p: any) => p.posted_at).map((p: any) => p.key));
 
+  // With CST / Waiting on housekeeper (staging): parked until reopen_at, then back in the list as "reopened".
+  const stRows = await inList("qa_attn_states", "res, state, set_by, set_at, reopen_at", "res", [...cards.keys()], (q) => q.is("cleared_at", null).order("set_at", { ascending: true }));
+  const stOf = new Map<string, any>(); for (const r of stRows) stOf.set(String(r.res), r);
+  const nowIso = new Date().toISOString();
   const list: any[] = [];
   for (const k of cards.values()) {
     const handled = k.keys.every((x: string) => hOf.has(x)) ? hOf.get(k.keys[0]) : null;
     if (handled && !showHandled) continue;
     const score = k.ai ? Number(k.ai.score) || null : null;
     const prio = k.kinds.includes("missed") || (score !== null && score <= 2) ? 1 : (k.kinds.includes("note") || k.kinds.includes("guests")) ? 2 : 3;
-    list.push({ ...k, handled, prio, score, slack: k.keys.some((x: string) => slackKeys.has(x)) });
+    const st = stOf.get(String(k.res));
+    const state = st ? { state: st.state, by: st.set_by, at: st.set_at, reopenAt: st.reopen_at, reopened: String(st.reopen_at) <= nowIso } : null;
+    list.push({ ...k, handled, prio: state && state.reopened ? 1 : prio, score, state, parked: !!(state && !state.reopened), slack: k.keys.some((x: string) => slackKeys.has(x)) });
   }
-  list.sort((a, b) => (a.handled ? 1 : 0) - (b.handled ? 1 : 0) || a.prio - b.prio || String(b.at).localeCompare(String(a.at)));
+  list.sort((a, b) => (a.handled ? 1 : 0) - (b.handled ? 1 : 0) || (a.parked ? 1 : 0) - (b.parked ? 1 : 0) || a.prio - b.prio || String(b.at).localeCompare(String(a.at)));
   const shown = list.slice(0, 120);
 
   // Photos: each AI flag gets the photo it came from (its slot), signed for an hour. Minor notes are listed without photos.
@@ -163,7 +212,7 @@ Deno.serve(async (req) => {
     const flags = (k.ai && Array.isArray(k.ai.flags) ? k.ai.flags : []).slice().sort((a: any, b: any) => (rank[a.severity] ?? 2) - (rank[b.severity] ?? 2));
     const out: any = {
       res: k.res, keys: k.keys, kinds: k.kinds, submissionId: k.submissionId, property: k.property, cleanDate: k.cleanDate, housekeeper: k.housekeeper,
-      at: k.at, prio: k.prio, slack: k.slack, handled: k.handled, note: k.note ?? null, guestsNote: k.guestsNote ?? null, missedAt: k.missedAt ?? null,
+      at: k.at, prio: k.prio, slack: k.slack, state: k.state ?? null, parked: !!k.parked, handled: k.handled, note: k.note ?? null, guestsNote: k.guestsNote ?? null, missedAt: k.missedAt ?? null,
       portalUrl: /^\d{1,12}$/.test(k.res) ? `https://cleaner.homhero.com.au/app/cleans/${k.res}?departure=1` : null,
     };
     if (k.ai) {
@@ -176,6 +225,6 @@ Deno.serve(async (req) => {
     }
     return out;
   });
-  const counts = { open: list.filter((x) => !x.handled).length, urgent: list.filter((x) => !x.handled && x.prio === 1).length };
+  const counts = { parked: list.filter((x) => !x.handled && x.parked).length, open: list.filter((x) => !x.handled && !x.parked).length, urgent: list.filter((x) => !x.handled && x.prio === 1).length };
   return json({ ok: true, name: who.name, days, items, counts });
 });

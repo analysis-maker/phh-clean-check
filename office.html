@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en-AU"><head><meta charset="utf-8"><meta name="phh-build" content="20261205004010"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<html lang="en-AU"><head><meta charset="utf-8"><meta name="phh-build" content="20261205012248"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <meta name="referrer" content="no-referrer">
 <link rel="manifest" href="manifest.webmanifest">
@@ -218,6 +218,22 @@ tr.d td{background:#fbfdfd;padding:0 0 4px}
 .aq-acts input{flex:1;min-width:180px;font:inherit;font-size:13px;padding:6px 8px;border:1px solid var(--line);border-radius:4px}
 .aq-acts a{font-size:13px}
 .aq-done{font-size:13px;color:var(--ok-ink);margin-top:6px}
+/* 5 Dec 2026: simple card actions (Do this for me / Done / More) */
+.aq-acts2{margin-top:10px}
+.aq-row1{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.aq-links{display:inline-flex;gap:12px;margin-left:auto;font-size:13px}
+.aq-pick{margin-top:8px;padding:10px;background:var(--teal-soft);border-radius:6px}
+.aq-pick input{display:block;width:100%;box-sizing:border-box;font:inherit;font-size:14px;padding:8px 10px;border:1px solid var(--line);border-radius:4px;background:#fff}
+.aq-opts{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;align-items:center}
+.aq-x{border:0;background:none;color:var(--muted);cursor:pointer;font:inherit;font-size:13px}
+.aq-more{position:relative;display:inline-block}
+.aq-more>summary{list-style:none;display:inline-block}
+.aq-more>summary::-webkit-details-marker{display:none}
+.aq-menu{position:absolute;z-index:20;top:calc(100% + 4px);left:0;min-width:220px;background:#fff;border:1px solid var(--line);border-radius:6px;box-shadow:0 6px 18px rgba(0,0,0,.12);padding:4px 0}
+.aq-mi{display:block;width:100%;text-align:left;border:0;background:none;padding:10px 14px;font:inherit;font-size:14px;color:var(--ink);cursor:pointer}
+.aq-mi:hover{background:var(--teal-soft)}
+.aq-msg{display:block;margin-top:6px}
+@media (max-width:640px){.aq-links{margin-left:0;width:100%}.aq-row1 .btn{flex:1 1 auto}.aq-more{flex:1 1 auto}.aq-more>summary{width:100%;box-sizing:border-box;text-align:center}.aq-menu{left:auto;right:0}}
 .aq-auto[hidden]{display:none}
 .aq-auto{background:#eef7f6;border:1px solid #b9dcd8;border-radius:6px;padding:12px 14px;margin:0 0 12px;font-size:14px}
 .aq-auto h3{margin:0 0 6px;font-size:16px}
@@ -4101,6 +4117,15 @@ window.phhAssets = function(host, post, opts){
       .then(function(r){ return r.json().then(function(j){ if(!r.ok) throw new Error(j.error || ("Error " + r.status)); return j; }); });
   }
   function el(tag, cls, text){ var e = document.createElement(tag); if(cls) e.className = cls; if(text !== undefined && text !== null) e.textContent = text; return e; }
+  /* 5 Dec 2026: buttons follow the server's permission list for this code (attn-auto /whoami -> qa_attn_perms). */
+  S.perms = null; S.plan = null;
+  function can(a){ return !!(S.perms && S.perms.indexOf(a) >= 0); }
+  var BASIC = ["send_to_cst", "with_cst", "waiting_hk", "back_to_list", "undo", "raise_maint", "b2b"];
+  var permsP = (CODE ? callAuto("whoami", {}).then(function(j){ S.perms = j.allowed || []; }) : Promise.reject(new Error("no code")))
+    .catch(function(){ S.perms = BASIC.slice(); })
+    .then(function(){ var t = { aqAutoBtn: "do_this_for_me", aqB2bBtn: "b2b", aqMaintBtn: "maint_list" }; Object.keys(t).forEach(function(id){ var b = document.getElementById(id); if(b) b.hidden = !can(t[id]); }); });
+  function setPlan(j){ S.plan = { planId: j.planId, at: Date.now() }; S.why = {}; (j.items || []).forEach(function(i){ S.why[i.res] = { action: i.action, reason: i.reason, tags: i.tags || [], sensitivePhoto: !!i.sensitivePhoto, maint: !!i.maint }; }); }
+  function getPlan(){ if(S.plan && Date.now() - S.plan.at < 25 * 60000) return Promise.resolve(S.plan); return callAuto("plan", { days: +document.getElementById("aqDays").value }).then(function(j){ setPlan(j); return S.plan; }); }
   function call(route, body){
     body.code = CODE;
     return fetch(API + "/" + route, { method:"POST", headers:{ "content-type":"application/json" }, body: JSON.stringify(body) })
@@ -4177,73 +4202,107 @@ window.phhAssets = function(host, post, opts){
     }
     if(it.handled){
       var d = el("div", "aq-done", "Handled by " + it.handled.by + ", " + when(it.handled.at) + (it.handled.note ? ": " + it.handled.note : ""));
-      var u = el("button", "btn ghost small", "Undo"); u.type = "button"; u.style.marginLeft = "8px";
-      u.addEventListener("click", function(){ u.disabled = true; callAuto("undo", { res: it.res }).then(function(){ it.handled = null; render(); }).catch(function(e){ u.disabled = false; alertMsg(e.message); }); });
-      d.appendChild(u); c.appendChild(d); return c;
+      if(can("undo")){ var u = el("button", "btn ghost small", "Undo"); u.type = "button"; u.style.marginLeft = "8px";
+        u.addEventListener("click", function(){ u.disabled = true; callAuto("undo", { res: it.res }).then(function(){ it.handled = null; render(); }).catch(function(e){ u.disabled = false; alertMsg(e.message); }); });
+        d.appendChild(u); }
+      c.appendChild(d); return c;
     }
-    var acts = el("div", "aq-acts");
+    /* 5 Dec 2026 (Ian: "way too many buttons"): simple actions. Do this for me (primary, if allowed), Done (picker + note),
+       More (the rest). Buttons follow the server's permission list (attn-auto /whoami -> qa_attn_perms). Server actions unchanged. */
+    var acts = el("div", "aq-acts2");
+    var row1 = el("div", "aq-row1");
+    var msg = el("span", "aq-sub aq-msg");
     var note = el("input"); note.placeholder = it.kinds.indexOf("missed") >= 0 ? "What was done (optional), e.g. chased by text" : "What was done (optional)"; note.setAttribute("aria-label", "What was done");
-    var msg = el("span", "aq-sub");
+    function lock(on){ acts.querySelectorAll("button").forEach(function(b){ b.disabled = on; }); }
     function done(agree){
-      acts.querySelectorAll("button").forEach(function(b){ b.disabled = true; }); msg.textContent = "Saving...";
+      lock(true); msg.textContent = "Saving...";
       var body = { res: it.res, keys: it.keys, note: note.value, submissionId: it.submissionId }; if(agree !== null) body.agree = agree;
       call("handle", body).then(function(j){ it.handled = { by: j.by, at: j.at, note: j.note }; render(); })
-        .catch(function(e){ msg.textContent = e.message; acts.querySelectorAll("button").forEach(function(b){ b.disabled = false; }); });
+        .catch(function(e){ msg.textContent = e.message; lock(false); });
     }
-    acts.appendChild(note);
-    if(it.ai){
-      var r = el("button", "btn small", "AI right, handled"); r.type = "button"; r.addEventListener("click", function(){ done(true); });
-      var w = el("button", "btn ghost small", "AI wrong"); w.type = "button"; w.title = "The AI got this wrong (helps us tune it)"; w.addEventListener("click", function(){ done(false); });
-      acts.appendChild(r); acts.appendChild(w);
-    } else {
-      var ok = el("button", "btn small", it.kinds.indexOf("missed") >= 0 ? "Chased, handled" : "Handled"); ok.type = "button"; ok.addEventListener("click", function(){ done(null); });
-      acts.appendChild(ok);
+    var vd = S.why[it.res];
+    if(can("do_this_for_me")){
+      var dm = el("button", "btn small aq-prim", vd && vd.action === "close" ? "Close it for me" : "Do this for me"); dm.type = "button";
+      dm.title = "Reads this card (and the rest of the list) and closes it if nothing more is needed. Nothing changes until you approve.";
+      dm.addEventListener("click", function(){
+        if(vd && vd.action === "close" && S.plan){
+          lock(true); msg.textContent = "Closing...";
+          callAuto("apply", { planId: S.plan.planId, res: [it.res] }).then(function(r){ msg.textContent = r.dry ? "Test code: nothing closed." : ""; if(r.dry){ lock(false); return; } load(true); })
+            .catch(function(e){ msg.textContent = e.message; lock(false); });
+          return;
+        }
+        lock(true); msg.textContent = "Reading the list, about 20 to 40 seconds...";
+        getPlan().then(function(){ render(); }).catch(function(e){ msg.textContent = e.message; lock(false); });
+      });
+      row1.appendChild(dm);
     }
-    /* Fixed marks (4 Dec 2026, Ian approved): one tap, saved as the handled note so the Hub housekeeping AI can learn. */
-    ["Supplies only", "Informational only"].forEach(function(m){ var mb = el("button", "btn ghost small", m); mb.type = "button";
-      mb.title = m === "Supplies only" ? "Only about supplies or consumables, nothing to fix in the clean. Marks it handled." : "For information only, no action needed. Marks it handled.";
-      mb.addEventListener("click", function(){ note.value = m + (note.value ? ": " + note.value : ""); done(null); }); acts.appendChild(mb); });
-    var cst = el("button", "btn ghost small", "Send to CST"); cst.type = "button"; cst.title = "Hands this card to the customer service team (CST inbox). It moves to With CST and comes back in 24 hours if nothing closes it. Add a note first if it helps.";
-    cst.addEventListener("click", function(){
-      acts.querySelectorAll("button").forEach(function(b){ b.disabled = true; }); msg.textContent = "Sending...";
-      callAuto("cst", { res: it.res, keys: it.keys, note: note.value }).then(function(j){ if(j.dry){ msg.textContent = "Test code: nothing sent."; acts.querySelectorAll("button").forEach(function(b){ b.disabled = false; }); return; } var t0 = Date.now(); it.parked = true; it.state = { state: "with_cst", by: "you", at: new Date(t0).toISOString(), reopenAt: new Date(t0 + 24 * 3600000).toISOString(), reopened: false }; render(); })
-        .catch(function(e){ msg.textContent = e.message; acts.querySelectorAll("button").forEach(function(b){ b.disabled = false; }); });
-    });
-    acts.appendChild(cst);
+    var dn = el("button", "btn small" + (can("do_this_for_me") ? " ghost" : ""), "Done \u25BE"); dn.type = "button"; dn.setAttribute("aria-expanded", "false");
+    row1.appendChild(dn);
+    var more = moreMenu();
+    function addMore(label, title, fn){ var b = el("button", "aq-mi", label); b.type = "button"; if(title) b.title = title; b.addEventListener("click", function(){ more.det.open = false; fn(b); }); more.menu.appendChild(b); }
     function park(state){
-      acts.querySelectorAll("button").forEach(function(b){ b.disabled = true; }); msg.textContent = "Saving...";
+      lock(true); msg.textContent = "Saving...";
       callAuto("state", { res: it.res, keys: it.keys, state: state }).then(function(j){
-        if(j.dry){ msg.textContent = "Test code: nothing saved."; acts.querySelectorAll("button").forEach(function(b){ b.disabled = false; }); return; }
+        if(j.dry){ msg.textContent = "Test code: nothing saved."; lock(false); return; }
         var t0 = Date.now(); if(state === "clear"){ it.parked = false; it.state = null; } else { it.parked = true; it.state = { state: state, by: "you", at: new Date(t0).toISOString(), reopenAt: new Date(t0 + (state === "with_cst" ? 24 : 4) * 3600000).toISOString(), reopened: false }; }
         render();
-      }).catch(function(e){ msg.textContent = e.message; acts.querySelectorAll("button").forEach(function(b){ b.disabled = false; }); });
+      }).catch(function(e){ msg.textContent = e.message; lock(false); });
     }
-    if(it.parked){ var bk = el("button", "btn ghost small", "Back to the list"); bk.type = "button"; bk.addEventListener("click", function(){ park("clear"); }); acts.appendChild(bk); }
-    else { var wt = el("button", "btn ghost small", "Waiting on housekeeper"); wt.type = "button"; wt.title = "Parks the card for 4 hours while you wait to hear back. It comes back if nothing closes it. Nothing is sent to the housekeeper."; wt.addEventListener("click", function(){ park("waiting_hk"); }); acts.appendChild(wt); }
-    var mj = el("button", "btn ghost small", "Raise maintenance job"); mj.type = "button"; mj.title = "Drafts a maintenance job for Angus to confirm. Checks open HomHero jobs for this property first. Nothing goes into HomHero until Angus confirms.";
-    mj.addEventListener("click", function(){
-      var sm = window.prompt("What needs fixing? Angus confirms before anything goes into HomHero.", (wy0 && wy0.maint) ? "Mould: " : "");
-      if(!sm) return; mj.disabled = true; msg.textContent = "Checking open jobs...";
-      callAuto("maint", { res: it.res, summary: sm, source: (wy0 && wy0.maint) ? "mould" : (it.ai ? "attn_ai" : "attn_note") }).then(function(j){
+    if(can("send_to_cst")) addMore("Send to CST", "Hands this card to the customer service team (CST inbox). Comes back in 24 hours if nothing closes it. Add a note under Done first if it helps.", function(){
+      lock(true); msg.textContent = "Sending...";
+      callAuto("cst", { res: it.res, keys: it.keys, note: note.value }).then(function(j){ if(j.dry){ msg.textContent = "Test code: nothing sent."; lock(false); return; } var t0 = Date.now(); it.parked = true; it.state = { state: "with_cst", by: "you", at: new Date(t0).toISOString(), reopenAt: new Date(t0 + 24 * 3600000).toISOString(), reopened: false }; render(); })
+        .catch(function(e){ msg.textContent = e.message; lock(false); });
+    });
+    if(it.parked){ if(can("back_to_list")) addMore("Back to the list", "", function(){ park("clear"); }); }
+    else if(can("waiting_hk")) addMore("Waiting on housekeeper", "Parks the card for 4 hours. Nothing is sent to the housekeeper.", function(){ park("waiting_hk"); });
+    if(can("raise_maint")) addMore("Raise maintenance job", "Drafts a job for Angus to confirm. Nothing goes into HomHero until Angus confirms.", function(b){
+      var sm = window.prompt("What needs fixing? Angus confirms before anything goes into HomHero.", (vd && vd.maint) ? "Mould: " : "");
+      if(!sm) return; msg.textContent = "Checking open jobs...";
+      callAuto("maint", { res: it.res, summary: sm, source: (vd && vd.maint) ? "mould" : (it.ai ? "attn_ai" : "attn_note") }).then(function(j){
         var d = (j.duplicates || []).length;
         msg.textContent = (j.dry ? "Test code: nothing saved. " : "Draft saved for Angus. ") + (d ? d + " open job" + (d === 1 ? "" : "s") + " already at this property (" + j.duplicates.map(function(x){ return "#" + x.jobId + " " + x.status; }).join(", ") + "): Angus will check for a duplicate." : "No open job at this property.");
-      }).catch(function(e){ mj.disabled = false; msg.textContent = e.message; });
+      }).catch(function(e){ msg.textContent = e.message; });
     });
-    acts.appendChild(mj);
-    if(it.submissionId){ var ap = el("a", "", "All photos"); ap.href = "view.html?id=" + encodeURIComponent(it.submissionId) + "&from=office"; acts.appendChild(ap); }
-    var oc = el("a", "", "Open the clean"); oc.href = "?date=" + String(it.cleanDate || "").slice(0,10) + "&open=" + encodeURIComponent(it.res) + "&tab=cleans"; acts.appendChild(oc);
-    if(it.portalUrl){ var hh = el("a", "", "HomHero"); hh.href = it.portalUrl; hh.target = "_blank"; hh.rel = "noopener"; acts.appendChild(hh); }
-    if(it.slack) acts.appendChild(el("span", "aq-sub", "Also in #cleancheck-attention"));
+    if(can("ai_wrong") && (it.ai || (vd && S.plan))) addMore("AI wrong", "The AI got this one wrong. Keeps it open (or marks it handled, on an AI flag) and tells the AI.", function(){
+      if(vd && S.plan){ msg.textContent = "Saving..."; callAuto("wrong", { planId: S.plan.planId, res: it.res }).then(function(){ S.why[it.res] = { action: "you", reason: "You said the AI was wrong", tags: [] }; render(); }).catch(function(e){ msg.textContent = e.message; }); }
+      else done(false);
+    });
+    if(can("close")) addMore("Close", "Closes this card now (marked handled).", function(){
+      if(vd && vd.action === "close" && S.plan){ lock(true); msg.textContent = "Closing..."; callAuto("apply", { planId: S.plan.planId, res: [it.res] }).then(function(r){ if(r.dry){ msg.textContent = "Test code: nothing closed."; lock(false); return; } load(true); }).catch(function(e){ msg.textContent = e.message; lock(false); }); }
+      else { if(!note.value) note.value = "Closed"; done(null); }
+    });
+    if(more.menu.children.length) row1.appendChild(more.det);
+    var links = el("span", "aq-links");
+    if(it.submissionId){ var ap = el("a", "", "All photos"); ap.href = "view.html?id=" + encodeURIComponent(it.submissionId) + "&from=office"; links.appendChild(ap); }
+    var oc = el("a", "", "Open the clean"); oc.href = "?date=" + String(it.cleanDate || "").slice(0,10) + "&open=" + encodeURIComponent(it.res) + "&tab=cleans"; links.appendChild(oc);
+    if(it.portalUrl){ var hh = el("a", "", "HomHero"); hh.href = it.portalUrl; hh.target = "_blank"; hh.rel = "noopener"; links.appendChild(hh); }
+    row1.appendChild(links);
+    acts.appendChild(row1);
+    var pick = el("div", "aq-pick"); pick.hidden = true;
+    pick.appendChild(note);
+    var opts = el("div", "aq-opts");
+    var first = it.ai ? "AI right, handled" : (it.kinds.indexOf("missed") >= 0 ? "Chased, handled" : "Handled");
+    [[first, function(){ done(it.ai ? true : null); }],
+     ["Supplies only", function(){ note.value = "Supplies only" + (note.value ? ": " + note.value : ""); done(null); }],
+     ["Informational only", function(){ note.value = "Informational only" + (note.value ? ": " + note.value : ""); done(null); }]
+    ].forEach(function(o, k){ var b = el("button", "btn small" + (k ? " ghost" : ""), o[0]); b.type = "button"; b.addEventListener("click", o[1]); opts.appendChild(b); });
+    var cx = el("button", "aq-x", "Cancel"); cx.type = "button"; cx.addEventListener("click", function(){ pick.hidden = true; dn.setAttribute("aria-expanded", "false"); }); opts.appendChild(cx);
+    pick.appendChild(opts);
+    dn.addEventListener("click", function(){ pick.hidden = !pick.hidden; dn.setAttribute("aria-expanded", String(!pick.hidden)); if(!pick.hidden) note.focus(); });
+    acts.appendChild(pick);
+    if(it.slack) acts.appendChild(el("div", "aq-sub", "Also in #cleancheck-attention"));
     acts.appendChild(msg);
     c.appendChild(acts);
     return c;
   }
+  function moreMenu(){ var det = el("details", "aq-more"); det.appendChild(el("summary", "btn ghost small", "More \u25BE")); var menu = el("div", "aq-menu"); det.appendChild(menu); return { det: det, menu: menu }; }
+  document.addEventListener("click", function(e){ document.querySelectorAll("details.aq-more[open]").forEach(function(d){ if(!d.contains(e.target)) d.open = false; }); });
   function alertMsg(m){ $("aqMsg").textContent = m; }
   function load(force){
     if(S.busy) return;
     if(!force && S.loaded && Date.now() - S.loaded < 60000){ render(); return; }
     S.busy = true; $("aqMsg").textContent = "Loading...";
-    call("queue", { days: +$("aqDays").value, handled: $("aqDone").checked })
+    permsP.then(function(){ return call("queue", { days: +$("aqDays").value, handled: $("aqDone").checked }); })
       .then(function(j){ S.items = j.items || []; S.loaded = Date.now(); render(); })
       .catch(function(e){ $("aqMsg").textContent = e.message; })
       .then(function(){ S.busy = false; });
@@ -4259,7 +4318,7 @@ window.phhAssets = function(host, post, opts){
     callAuto("plan", { days: +$("aqDays").value }).then(function(j){
       btn.disabled = false; box.innerHTML = "";
       var items = j.items || [], close = items.filter(function(i){ return i.action === "close"; });
-      S.why = {}; items.forEach(function(i){ S.why[i.res] = { action: i.action, reason: i.reason, tags: i.tags || [], sensitivePhoto: !!i.sensitivePhoto, maint: !!i.maint }; });
+      setPlan(j);
       box.appendChild(el("h3", "", close.length + " can be closed, " + j.summary.you + " need you" + (j.summary.wait ? ", " + j.summary.wait + " waiting" : "") + (j.summary.parked ? ", " + j.summary.parked + " with CST or waiting" : "")));
       box.appendChild(el("p", "aq-sub", "Closing = marked handled with the reason below (look under Show handled, Undo works). The ones that need you stay in the list with a line saying why. This list is good for 30 minutes; anything that changes in the meantime is left open." + (j.aiError ? " " + j.aiError + " Those stay with you." : "")));
       if(!close.length){ var x0 = el("button", "btn ghost small", "Close this box"); x0.type = "button"; x0.addEventListener("click", function(){ box.hidden = true; }); var r0 = el("div", "row"); r0.appendChild(x0); box.appendChild(r0); render(); return; }
@@ -4279,7 +4338,7 @@ window.phhAssets = function(host, post, opts){
       var no = el("button", "btn ghost small", "Cancel"); no.type = "button";
       var m = el("span", "aq-sub");
       ticks.forEach(function(t){ t.cb.addEventListener("change", function(){ go.textContent = "Close " + ticks.filter(function(x){ return x.cb.checked; }).length; }); });
-      no.addEventListener("click", function(){ box.hidden = true; S.why = {}; render(); });
+      no.addEventListener("click", function(){ box.hidden = true; S.why = {}; S.plan = null; render(); });
       go.addEventListener("click", function(){
         var pick = ticks.filter(function(t){ return t.cb.checked; }).map(function(t){ return t.it.res; });
         if(!pick.length) return;

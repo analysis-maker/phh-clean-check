@@ -7,7 +7,7 @@
   var f = location.pathname.replace(/^\/checkcleaning-staging\/?/, "") || "index.html";
   location.replace("https://analysis-maker" + ".github.io/phh-clean-check/staging/" + f + location.search + location.hash); } }catch(e){} })();
 </script>
-<meta name="phh-build" content="20261119110021"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="phh-build" content="20261205010230"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <meta name="referrer" content="no-referrer">
 <link rel="manifest" href="manifest.webmanifest">
@@ -408,6 +408,8 @@ html,body{overflow-x:clip}
   <div class="pushbox" id="pushbox" hidden></div>
   <section class="repeatbox" id="repeatbox" hidden aria-labelledby="reph"><h2 id="reph">Repeat faults</h2><ul id="replist"></ul></section>
   <section class="gasbox" id="gasbox" aria-labelledby="gash"><h2 id="gash">Gas</h2><ul id="gaslist"></ul><div class="gasround" id="gasround"><span><b>House gas round</b> (every 14 days)</span><span id="grText">Loading...</span><input type="date" id="grDate" aria-label="Date the round was done"><button class="btn small" type="button" id="grDone">Round done</button><span class="w" id="grMsg"></span></div></section>
+  <!-- 5 Dec 2026 (Ian): maintenance job drafts raised from Needs attention. Angus confirms or dismisses. Nothing is written to HomHero. -->
+  <section class="gasbox" id="mdraftbox" hidden aria-labelledby="mdrafth"><h2 id="mdrafth">Maintenance drafts from the office</h2><p class="hint">Raised from Needs attention. Check for a duplicate, then Confirm or Dismiss. Confirming does not create a HomHero job yet: log it in HomHero as usual.</p><ul id="mdraftlist"></ul></section>
   <div class="filters" id="filters">
     <input type="search" id="q" placeholder="Search property or issue" aria-label="Search property or issue" autocomplete="off">
     <select id="urg" aria-label="Priority"><option value="">All priorities</option><option value="urgent">Urgent</option><option value="high">High</option><option value="normal">Normal</option><option value="low">Low</option></select>
@@ -1739,6 +1741,31 @@ window.phhAssets = function(host, post, opts){
   window.addEventListener("resize", function(){ if(s > 1) reset(); });
   new MutationObserver(function(){ if(lb.hidden) reset(); else buttons(); }).observe(lb, { attributes: true, attributeFilter: ["hidden"] });
   buttons();
+})();
+</script>
+<script>
+/* 5 Dec 2026 (Ian): maintenance drafts for Angus (attn-auto /maint_list, /maint_decide). Shows only for codes allowed to confirm. */
+(function(){
+  var AUTO = "https://rxhpnowszmetjxbwylil" + ".supabase.co/functions/v1/attn-auto-staging";
+  var CODE = ""; try{ CODE = localStorage.getItem("phh-staff-code") || ""; }catch(e){}
+  var box = document.getElementById("mdraftbox"), list = document.getElementById("mdraftlist");
+  if(!CODE || !box || !list) return;
+  function call(route, body){ body.code = CODE; return fetch(AUTO + "/" + route, { method:"POST", headers:{ "content-type":"application/json" }, body: JSON.stringify(body) }).then(function(r){ return r.json().then(function(j){ if(!r.ok) throw new Error(j.error || ("Error " + r.status)); return j; }); }); }
+  function el(t, c, x){ var e = document.createElement(t); if(c) e.className = c; if(x !== undefined) e.textContent = x; return e; }
+  function load(){
+    call("maint_list", {}).then(function(j){
+      list.innerHTML = ""; var items = j.items || []; box.hidden = !items.length;
+      items.forEach(function(i){
+        var li = el("li"); li.appendChild(el("b", "", i.property_name + ": ")); li.appendChild(document.createTextNode(i.summary + (i.dup_job_ids && i.dup_job_ids.length ? " (open HomHero jobs here: #" + i.dup_job_ids.join(", #") + ")" : "") + (i.created_by ? " - from " + String(i.created_by).split(" ")[0] : "") + " "));
+        var msg = el("span", "hint");
+        ["confirm", "dismiss"].forEach(function(d){ var b = el("button", "btn ghost small", d === "confirm" ? "Confirm" : "Dismiss"); b.type = "button";
+          b.addEventListener("click", function(){ b.disabled = true; call("maint_decide", { id: i.id, decision: d }).then(function(r){ msg.textContent = " " + (r.status || "Saved") + "."; setTimeout(load, 1500); }).catch(function(e){ b.disabled = false; msg.textContent = " " + e.message; }); });
+          li.appendChild(b); });
+        li.appendChild(msg); list.appendChild(li);
+      });
+    }).catch(function(){ box.hidden = true; });
+  }
+  load(); setInterval(function(){ if(document.visibilityState === "visible") load(); }, 5 * 60000);
 })();
 </script>
 </body></html>

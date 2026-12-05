@@ -10,6 +10,7 @@
 //   POST /maint  {code, res, summary}  B7: draft maintenance job for Angus; duplicate check against open HomHero jobs (qa_maint_jobs
 //                mirror of HomHero). Writes only a draft (qa_maint_job_drafts). Nothing goes to HomHero on staging.
 //   POST /maint_list {code} / /maint_decide {code, id, decision: confirm|dismiss}   Angus (maintenance code) or admin only.
+//   POST /whoami {code} -> {ok, name, master, admin, view, allowed[]}  (permission check, no data)
 //   POST /b2b    {code}  B3+B4: CST-only heads-up drafts for today's back-to-backs with no clean check yet. Nothing sent.
 // A6: notes and flags are redacted (entry/lockbox codes, phone numbers, emails, guest names) before the AI sees them.
 // A1: an AI "needs you" flag whose next guests already arrived stays "needs you" (never closed as too late): check the photo, then CST.
@@ -39,24 +40,46 @@ const sydHM = () => { const p = new Intl.DateTimeFormat("en-GB", { timeZone: "Au
 const sydHour = () => Math.floor(sydHM());
 const sydTime = (iso: string) => new Date(iso).toLocaleString("en-AU", { timeZone: "Australia/Sydney", weekday: "short", hour: "numeric", minute: "2-digit" });
 const ipOf = (req: Request) => String(req.headers.get("x-forwarded-for") ?? req.headers.get("cf-connecting-ip") ?? "").split(",")[0].trim().slice(0, 60) || "unknown";
+// Lockout (5 Dec, Ian: "fix the lockout to per code"): 8 wrong tries of the SAME code in 15 min lock that code; a loose 30-per-IP cap
+// stops brute force without locking the office Wi-Fi after a few typos. Codes are never stored: only an HMAC (keyed with the server secret).
+const LOCK_CODE = 8, LOCK_IP = 30, LOCK_MIN = 15;
+async function codeHash(c: string) {
+  if (!c) return null;
+  const k = await crypto.subtle.importKey("raw", new TextEncoder().encode(Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "x"), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const s = await crypto.subtle.sign("HMAC", k, new TextEncoder().encode("attn:" + c));
+  return [...new Uint8Array(s)].map((x) => x.toString(16).padStart(2, "0")).join("").slice(0, 40);
+}
+async function lockedBy(ip: string, ch: string | null) {
+  const since = new Date(Date.now() - LOCK_MIN * 60000).toISOString();
+  const { count: ipN } = await sb.from("qa_login_fails").select("id", { count: "exact", head: true }).eq("ip", ip).eq("source", "attn").gte("at", since);
+  if ((ipN ?? 0) >= LOCK_IP) return true;
+  if (!ch) return false;
+  const { count: cN } = await sb.from("qa_login_fails").select("id", { count: "exact", head: true }).eq("code_hash", ch).eq("source", "attn").gte("at", since);
+  return (cN ?? 0) >= LOCK_CODE;
+}
+const noteFail0 = (ip: string, ch: string | null) => sb.from("qa_login_fails").insert({ ip, source: "attn", code_hash: ch });
 const isOwner = (s: unknown) => /\(owners?\)/i.test(String(s ?? ""));
 const isTester = (id: unknown, name: unknown) => /^TEST/i.test(String(id ?? "")) || /^test/i.test(String(name ?? ""));
 
 async function staff(code: unknown, ip: string) {
-  const { count } = await sb.from("qa_login_fails").select("id", { count: "exact", head: true }).eq("ip", ip).eq("source", "attn").gte("at", new Date(Date.now() - 15 * 60000).toISOString());
-  if ((count ?? 0) >= 8) return "locked" as const;
   const c = String(code ?? "").replace(/\s+/g, "");
+  const ch = await codeHash(c);
+  if (await lockedBy(ip, ch)) return "locked" as const;
   let data: any = null;
   if (/^\d{4,10}$/.test(c)) data = (await sb.from("qa_staff_codes").select("staff_name, active, view, admin").eq("code", c).maybeSingle()).data;
-  if (!data || !data.active) { await sb.from("qa_login_fails").insert({ ip, source: "attn" }); await sleep(600); return null; }
+  if (!data || !data.active) { await noteFail0(ip, ch); await sleep(600); return null; }
   const name = String(data.staff_name), view = String(data.view ?? "office");
-  return { code: c, name, view, admin: !!data.admin, test: /^test/i.test(name), bella: /^bella\b/i.test(name), maint: view === "maintenance" };
+  // Permissions come from one place: public.qa_attn_perms (master_staff in qa_app_config gets everything, 5 Dec, Ian).
+  const { data: pm } = await sb.rpc("qa_attn_perms", { p_staff_name: name });
+  const allowed: string[] = Array.isArray(pm?.allowed) ? pm.allowed : [];
+  return { code: c, name, view, admin: !!data.admin, test: /^test/i.test(name), bella: /^bella\b/i.test(name), maint: view === "maintenance", master: !!pm?.master, allowed };
 }
-type Who = { code: string; name: string; view: string; admin: boolean; test: boolean; bella: boolean; maint: boolean };
+type Who = { code: string; name: string; view: string; admin: boolean; test: boolean; bella: boolean; maint: boolean; master: boolean; allowed: string[] };
 // Proposed button visibility (enforced here on staging): Do this for me / Close / AI wrong = Bella + admin (+ test codes);
 // maintenance confirm = Angus's maintenance code + admin; everything else = any office code.
-const canAuto = (w: Who) => w.admin || w.bella || w.test;
-const canAngus = (w: Who) => w.maint || w.admin || w.test;
+const canAuto = (w: Who) => w.allowed.includes("close");
+const canAngus = (w: Who) => w.allowed.includes("maint_confirm");
+const canOffice = (w: Who) => w.allowed.includes("undo");
 
 const attn = (route: string, body: unknown) => fetch(`${URL_}/functions/v1/attn-api-staging/${route}`, { method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": "attn-auto-staging" }, body: JSON.stringify(body) }).then((r) => r.json()).catch(() => null);
 
@@ -195,7 +218,8 @@ Deno.serve(async (req) => {
     await logToday(who, [{ key: id, type: "maintenance_job_request", action: "maint_" + decision }]);
     return json({ ok: true, status: decision, homhero: "Not written. The HomHero job write is off on staging." });
   }
-  if (who.maint) return fail("This needs an office code.", 403);
+  if (route === "whoami") return json({ ok: true, name: who.name, master: who.master, admin: who.admin, view: who.view, allowed: who.allowed });
+  if (!canOffice(who)) return fail("This needs an office code.", 403);
 
   if (route === "maint") {
     if (!res1) return fail("Bad request.");

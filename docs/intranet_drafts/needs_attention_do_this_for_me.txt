@@ -1,0 +1,25 @@
+DRAFT - not published. Intranet: Housekeeping > Clean Check > Needs attention (update when it goes live)
+
+Do this for me (Bella and admin codes)
+- Tap "Do this for me". The app sorts every open card and lists the ones it can close, with a reason each.
+- Untick anything you want to keep. Tap "AI wrong" next to any item the app shouldn't close. Then tap Close.
+- The list is good for 30 minutes. Anything that changed since (a new flag or note) is left open for you.
+- Each close is saved under your name. Unticks, "AI wrong" and Undo are saved too, so the housekeeping AI learns what you'd do.
+- Nothing is sent to housekeepers or guests, and nothing changes in HomHero.
+
+Cards that always stay with you
+- AI 2.5/5 or lower, or a high flag.
+- A problem a guest could see when the next guests are already in. Check the photo, then Send to CST to check with the guest.
+- Lost property mentioned in a housekeeper's note, unless the lost property alert already raised it.
+- Mould: raise a maintenance job for Angus.
+- Foil lining in ovens and BBQs is deliberate. Only a used, dirty tray counts.
+
+With CST / Waiting on housekeeper
+- Send to CST moves the card to "With CST". If nothing closes it in 24 hours it comes back as "Back in the list".
+- "Waiting on housekeeper" parks a card for 4 hours while you wait to hear back. Nothing is sent to the housekeeper.
+- See parked cards under the "With CST / waiting" filter. "Back to the list" un-parks one.
+
+Privacy
+- Door codes, lockbox codes, Wi-Fi passwords, phone numbers and guest names are removed from notes before the AI reads them.
+- Don't forward a key or lockbox photo: it can show a code.
+- Too many wrong office codes locks that device out for 15 minutes.

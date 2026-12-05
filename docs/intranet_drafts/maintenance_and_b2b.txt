@@ -1,0 +1,16 @@
+DRAFT - not published. Intranet: Housekeeping > Clean Check > Maintenance jobs and back-to-backs
+
+Raise maintenance job (any office code)
+- On a Needs attention card, tap "Raise maintenance job" and say what needs fixing.
+- The app checks open HomHero jobs at that property first and shows any it finds, so we don't log the same job twice.
+- It saves a draft for Angus. Angus confirms or dismisses it under "Maintenance drafts". Trade dispatch stays with Angus.
+- [Before go-live: confirming will create the HomHero maintenance job. Not switched on yet.]
+
+Back-to-backs for CST (from 1:30pm)
+- "Back-to-backs for CST" lists today's back-to-backs with no clean check yet, each with a heads-up you can copy for CST.
+- It's a heads-up only. No photos often just means photos come at the end or send late with no signal.
+- Nobody chases the housekeeper from here, and nothing is sent.
+
+Today tab nudges (Bella and admin)
+- The housekeeper nudge drafts now skip team jobs, cleans ticked in the last 6 hours, and misses already put down to an app or sync problem.
+- You still copy the draft and send it from your own Slack.

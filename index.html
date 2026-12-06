@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="phh-build" content="20261204000710"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<html lang="en"><head><meta charset="utf-8"><meta name="phh-build" content="20261206234601"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#ffffff">
@@ -131,6 +131,9 @@ li.na .nabtn{color:var(--ink);background:var(--offset)}
 .hubbtn span{display:block;font-weight:500;font-size:.85rem;opacity:.9;margin-top:2px}
 .hubbar{display:inline-block;margin:0 0 12px;font-weight:600;color:var(--teal);text-decoration:none}
 .submit:disabled{background:var(--offset);border-color:var(--offset);color:var(--faint);cursor:not-allowed}
+/* 7 Dec (Deb Wells): Complete stays tappable when something is left; a tap jumps to the first thing still to do. */
+#submit.notready,#submit.notready:hover{background:var(--offset);border-color:var(--offset);color:var(--faint)}
+.needs{outline:3px solid var(--warn);outline-offset:3px;transition:outline-color .3s}
 .donecard{margin-top:32px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:28px 24px;display:grid;gap:10px}
 .donecard .big{font-family:var(--font);font-size:2rem;font-weight:800;letter-spacing:-.02em;color:var(--teal)}
 .err{color:var(--warn);font-weight:700}
@@ -1970,7 +1973,8 @@ window.PHH_CHECKLIST = {
     $("phototxt").textContent = pc + " of " + req.length + " photos";
     var name = cleanerName();
     var ready = done === items.length && state.consumables && pc === req.length && name.length > 1 && !mt;
-    $("submit").disabled = !ready;
+    var sbt = $("submit"); sbt.classList.toggle("notready", !ready); sbt.setAttribute("aria-disabled", ready ? "false" : "true");
+    if(!sbt.dataset.busy) sbt.disabled = false;
     var left = items.length - done, lp = req.length - pc, bits = [];
     if(name.length < 2) bits.push("type your name");
     if(left) bits.push(left + " item" + (left>1?"s":"") + " to tick");
@@ -1978,7 +1982,7 @@ window.PHH_CHECKLIST = {
     if(!state.consumables) bits.push("answer consumables");
     if(mt) bits.push(mt > 1 ? "describe " + mt + " maintenance issues (or remove them)" : "describe the maintenance issue (or remove it)");
     var unsent = LIVE ? Object.keys(state.photos).filter(function(k){ var x = state.photos[k]; return x && !x.path; }).length : 0;
-    $("footmsg").textContent = (bits.length ? "Still to do: " + bits.join(", ") + "." : "All done. Tap Complete clean.") +
+    $("footmsg").textContent = (bits.length ? "Still to do: " + bits.join(", ") + ". Tap Complete clean to go to the next one." : "All done. Tap Complete clean.") +
       (unsent ? " " + unsent + " photo" + (unsent > 1 ? "s are" : " is") + " still sending by " + (unsent > 1 ? "themselves" : "itself") + "." : "");
   }
 
@@ -2124,8 +2128,22 @@ window.PHH_CHECKLIST = {
     save(); update();
   });
 
+  /* 7 Dec (Deb Wells): a tap on Complete while something is left scrolls to the first thing still to do and outlines it. */
+  function goToMissing(){
+    var t = null;
+    if(cleanerName().length < 2) t = $("cleaner").hidden ? $("cleanersel") : $("cleaner");
+    if(!t){ var it = allItems().filter(shown).filter(function(i){ return !status(i); })[0]; if(it) t = document.querySelector('li[data-id="' + it.id + '"]'); }
+    if(!t){ var s0 = required(slots()).filter(function(s){ return !hasPhoto(s); })[0]; if(s0) t = document.querySelector('.ph[data-id="' + s0.key + '"]'); }
+    if(!t && !state.consumables){ var cy = $("con_yes"); if(cy) t = cy.closest(".seg") || cy; }
+    if(!t){ var m0 = state.maint.filter(function(m){ return String(m.text || "").trim().length < 3; })[0]; if(m0) t = document.querySelector('.issue[data-slot="' + m0.slot + '"] textarea'); }
+    if(!t) return;
+    try{ t.scrollIntoView({ block: "center", behavior: "smooth" }); }catch(x){ t.scrollIntoView(); }
+    t.classList.add("needs"); setTimeout(function(){ t.classList.remove("needs"); }, 2500);
+    if(t.tagName === "TEXTAREA" || t.tagName === "INPUT" || t.tagName === "SELECT"){ setTimeout(function(){ try{ t.focus({ preventScroll: true }); }catch(x){} }, 400); }
+  }
   $("submit").addEventListener("click", function(){
-    var btn = this; btn.disabled = true; btn.textContent = "Completing...";
+    if(this.classList.contains("notready")){ goToMissing(); return; }
+    var btn = this; btn.dataset.busy = "1"; btn.disabled = true; btn.textContent = "Completing...";
     var sl = slots().filter(hasPhoto);
     var payload = {
       cleaner: cleanerName(),
@@ -2962,13 +2980,16 @@ window.PHH_CHECKLIST = {
 
 <script>
 /* Phone notifications (26 Oct 2026, every code 28 Oct). window.phhPush(box, code, label) fills box with a Turn on / Send test control.
-   iPhone: only works in the app opened from the Home Screen icon (iOS 16.4+). No caching in sw.js, so pages stay fresh. */
+   iPhone: only works in the app opened from the Home Screen icon (iOS 16.4+). sw.js keeps a copy of this page for no signal only; it always loads fresh with signal. */
 (function(){
   "use strict";
   /* A tapped notification: go to its page (sent by sw.js as a message, or left in the "pending-nav" cache). */
   function goTo(u){ try{ var t = new URL(u, location.href); if(t.origin === location.origin && t.href !== location.href) location.href = t.href; }catch(x){} }
   if("serviceWorker" in navigator){
     navigator.serviceWorker.addEventListener("message", function(ev){ if(ev.data && ev.data.phhNav) goTo(ev.data.phhNav); });
+    /* 7 Dec (Liz, Callala Sunrise): every phone gets the service worker, not only phones with notifications on, so the app page
+       is kept on the phone and still opens at a property with no signal (sw.js loads it fresh whenever there is signal). */
+    try{ navigator.serviceWorker.register("sw.js", { scope: "./" }).catch(function(){}); }catch(x){}
     if(window.caches) caches.open("phh-nav").then(function(c){
       return c.match("pending-nav").then(function(r){
         if(!r) return;

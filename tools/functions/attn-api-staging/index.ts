@@ -13,6 +13,9 @@
 //   POST /handle {code, res, keys[], note?, agree?(true|false), submissionId?} -> {ok}   (also ticks the Slack post, so
 //        #cleancheck-attention gets its "Handled by" reply, and saves "AI was right / wrong" when agree is given)
 //   POST /undo   {code, res} -> {ok}
+//   POST /noclean {code, id, decision:"approve"|"decline", note?} -> {ok, status, res}   (14 Dec, Summer: "No clean needed" requests)
+// noclean items (14 Dec, staging): a housekeeper asked "No clean needed?" with a reason (qa_noclean_requests). Pending ones are red;
+//   while pending or approved, that clean is not shown as a missed check. Test requests (TEST- bookings / testers) show on staging only.
 // Items: ai (AI review not "to standard"), note (housekeeper's note to the office), guests (more guests than booked), missed
 // (done in HomHero with no clean check, housekeeper live on Clean Check). TEST- bookings, testers and owner cleans never show.
 import { createClient } from "jsr:@supabase/supabase-js@2";
@@ -140,6 +143,27 @@ Deno.serve(async (req) => {
     return json({ ok: true, by: who.name, at: now, note });
   }
 
+  if (route === "noclean") {
+    const id = String(body.id ?? "");
+    const decision = String(body.decision ?? "");
+    if (!/^[0-9a-f-]{36}$/.test(id) || !["approve", "decline"].includes(decision)) return fail("Bad request.");
+    const note = String(body.note ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
+    if (decision === "decline" && note.length < 3) return fail("Say why, so the housekeeper knows (it goes to them).");
+    const { data: rq } = await sb.from("qa_noclean_requests").select("id, res, status, test").eq("id", id).maybeSingle();
+    if (!rq) return fail("Request not found.", 404);
+    if (rq.status !== "pending") return fail("Already " + rq.status + ".", 409);
+    const now = new Date().toISOString();
+    if (dry) return json({ ok: true, dry: true, status: decision === "approve" ? "approved" : "declined", res: rq.res, by: who.name, at: now });
+    const status = decision === "approve" ? "approved" : "declined";
+    const { data: upd, error } = await sb.from("qa_noclean_requests").update({ status, decided_at: now, decided_by: who.name, decided_note: note || null, updated_at: now })
+      .eq("id", id).eq("status", "pending").select("id");
+    if (error || !upd || !upd.length) return fail("Could not save. Try again.", 500);
+    await sb.from("qa_attn_done").upsert([{ key: "noclean:" + id, kind: "noclean", res: rq.res, handled_by: who.name, handled_at: now, note: (status === "approved" ? "No clean needed: approved" : "No clean needed: declined") + (note ? ": " + note : "") }], { onConflict: "key", ignoreDuplicates: true });
+    if (status === "approved") { await sb.from("qa_attn_done").upsert([{ key: "missed:" + rq.res, kind: "missed", res: rq.res, handled_by: who.name, handled_at: now, note: "No clean needed (approved)" }], { onConflict: "key", ignoreDuplicates: true }); }
+    await clearState([rq.res], who.name);
+    return json({ ok: true, status, res: rq.res, by: who.name, at: now, note });
+  }
+
   if (route !== "queue") return fail("Not found.", 404);
   const days = Math.max(1, Math.min(14, Math.floor(Number(body.days) || 7)));
   const showHandled = body.handled === true;
@@ -171,6 +195,21 @@ Deno.serve(async (req) => {
     // Context: the housekeeper's note sits on the AI card even when the note itself isn't new (e.g. "beds done tomorrow am").
   }
 
+  // No clean needed requests (14 Dec): pending ones, plus ones decided in the window (shown as handled).
+  const { data: ncRaw } = await sb.from("qa_noclean_requests").select("id, res, property_name, clean_date, cleaner_name, requested_by, reason, note, status, test, created_at, decided_at, decided_by, decided_note")
+    .gte("created_at", since).neq("status", "withdrawn").order("created_at", { ascending: false }).limit(300);
+  const ncSkipMissed = new Set<string>();
+  const ncHandled = new Map<string, any>();
+  for (const r of ncRaw ?? []) {
+    const res = String(r.res);
+    if (r.status === "pending" || r.status === "approved") ncSkipMissed.add(res);
+    if (cards.has(res) && cards.get(res).kinds.includes("noclean")) continue; // newest request only
+    const k = card(res, { submissionId: null, property: r.property_name ?? "A property", cleanDate: r.clean_date, housekeeper: r.requested_by || r.cleaner_name, at: r.created_at, photos: [] });
+    k.keys.push("noclean:" + r.id); k.kinds.push("noclean");
+    k.noclean = { id: r.id, reason: r.reason, note: r.note, status: r.status, test: !!r.test, at: r.created_at, decidedBy: r.decided_by, decidedAt: r.decided_at, decidedNote: r.decided_note };
+    if (r.status !== "pending") ncHandled.set("noclean:" + r.id, { by: r.decided_by, at: r.decided_at, note: (r.status === "approved" ? "Approved" : "Declined") + (r.decided_note ? ": " + r.decided_note : "") });
+  }
+
   // Missed: done in HomHero, no clean check, and the housekeeper was live on Clean Check that day.
   const { data: live } = await sb.from("qa_cleaner_codes").select("cleaner_id, checks_from").eq("active", true).is("team_of", null).not("checks_from", "is", null);
   const liveFrom = new Map((live ?? []).filter((x: any) => !isTester(x.cleaner_id, "")).map((x: any) => [String(x.cleaner_id), String(x.checks_from)]));
@@ -179,7 +218,7 @@ Deno.serve(async (req) => {
   const cand = (done ?? []).filter((c: any) => c.hh_status !== "Cancelled" && liveFrom.has(String(c.cleaner_id)) && String(c.clean_date) >= String(liveFrom.get(String(c.cleaner_id))) && !isOwner(c.cleaner_name));
   const hasSub = new Set((await inList("qa_submissions", "res", "res", cand.map((c: any) => String(c.res)))).map((r: any) => String(r.res)));
   for (const c of cand) {
-    if (hasSub.has(String(c.res))) continue;
+    if (hasSub.has(String(c.res)) || ncSkipMissed.has(String(c.res))) continue;
     const k = card(String(c.res), { submissionId: null, property: c.property_name, cleanDate: c.clean_date, housekeeper: c.cleaner_name, at: c.hh_cleaned_at, photos: [] });
     k.keys.push("missed:" + c.res); k.kinds.push("missed"); k.missedAt = c.hh_cleaned_at;
   }
@@ -191,6 +230,7 @@ Deno.serve(async (req) => {
   const hOf = new Map<string, any>();
   for (const p of postRows) if (p.handled_at) hOf.set(p.key, { by: p.handled_by, at: p.handled_at, note: p.handled_note });
   for (const d of doneRows) hOf.set(d.key, { by: d.handled_by, at: d.handled_at, note: d.note });
+  for (const [k2, v2] of ncHandled) hOf.set(k2, v2);
   const slackKeys = new Set(postRows.filter((p: any) => p.posted_at).map((p: any) => p.key));
 
   // With CST / Waiting on housekeeper (staging): parked until reopen_at, then back in the list as "reopened".
@@ -202,7 +242,7 @@ Deno.serve(async (req) => {
     const handled = k.keys.every((x: string) => hOf.has(x)) ? hOf.get(k.keys[0]) : null;
     if (handled && !showHandled) continue;
     const score = k.ai ? Number(k.ai.score) || null : null;
-    const prio = k.kinds.includes("missed") || (score !== null && score <= 2) ? 1 : (k.kinds.includes("note") || k.kinds.includes("guests")) ? 2 : 3;
+    const prio = k.kinds.includes("missed") || k.kinds.includes("noclean") || (score !== null && score <= 2) ? 1 : (k.kinds.includes("note") || k.kinds.includes("guests")) ? 2 : 3;
     const st = stOf.get(String(k.res));
     const state = st ? { state: st.state, by: st.set_by, at: st.set_at, reopenAt: st.reopen_at, reopened: String(st.reopen_at) <= nowIso } : null;
     list.push({ ...k, handled, prio: state && state.reopened ? 1 : prio, score, state, parked: !!(state && !state.reopened), slack: k.keys.some((x: string) => slackKeys.has(x)) });
@@ -227,7 +267,7 @@ Deno.serve(async (req) => {
     const flags = (k.ai && Array.isArray(k.ai.flags) ? k.ai.flags : []).slice().sort((a: any, b: any) => (rank[a.severity] ?? 2) - (rank[b.severity] ?? 2));
     const out: any = {
       res: k.res, keys: k.keys, kinds: k.kinds, submissionId: k.submissionId, property: k.property, cleanDate: k.cleanDate, housekeeper: k.housekeeper,
-      at: k.at, prio: k.prio, slack: k.slack, state: k.state ?? null, parked: !!k.parked, handled: k.handled, note: k.note ?? null, guestsNote: k.guestsNote ?? null, missedAt: k.missedAt ?? null,
+      at: k.at, prio: k.prio, slack: k.slack, state: k.state ?? null, parked: !!k.parked, handled: k.handled, note: k.note ?? null, guestsNote: k.guestsNote ?? null, missedAt: k.missedAt ?? null, noclean: k.noclean ?? null,
       portalUrl: /^\d{1,12}$/.test(k.res) ? `https://cleaner.homhero.com.au/app/cleans/${k.res}?departure=1` : null,
     };
     if (k.ai) {

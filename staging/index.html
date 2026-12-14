@@ -7,7 +7,7 @@
   var f = location.pathname.replace(/^\/checkcleaning-staging\/?/, "") || "index.html";
   location.replace("https://analysis-maker" + ".github.io/phh-clean-check/staging/" + f + location.search + location.hash); } }catch(e){} })();
 </script>
-<meta name="phh-build" content="20261213231205"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="phh-build" content="20261214080521"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#ffffff">
@@ -197,6 +197,10 @@ li.na .nabtn{color:var(--ink);background:var(--offset)}
 .clist .ch{font-weight:700;color:var(--muted);font-size:.85rem}
 .clist .cp{display:block}
 .clist .cg{display:block;font-size:.85rem;color:var(--muted);margin-top:2px}
+/* 14 Dec (Belinda): back to backs stand out in Coming up, yellow like the cleans list, and the calendar day shows a "B2B" tag. */
+.clist li.cb2b{background:#fff6d6;border-radius:10px;padding-left:8px;padding-right:8px}
+.clist .cb2bt{display:block;font-size:.85rem;font-weight:700;color:#7a5a00;margin-top:2px}
+.cday .db{display:block;font-size:.6rem;font-weight:800;color:#7a5a00;background:#fff1bf;border-radius:6px;margin:2px 4px 0;line-height:1.4}
 .spphotos{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px;margin-top:10px}
 .spphotos .ph{min-height:0}
 .spphotos .ph.add .shot{font-weight:700}
@@ -2496,14 +2500,14 @@ window.PHH_CHECKLIST = {
             list.innerHTML = "";
             var h = document.createElement("li"); h.className = "ch"; h.textContent = dayLabel(ymd); list.appendChild(h);
             /* Booking number and guest name under each property, for housekeepers' invoices (Milly, 7 Nov). */
-            (byDay[ymd] || []).slice().sort(function(x, y){ return String(x.property).localeCompare(String(y.property)); }).forEach(function(c){
+            (byDay[ymd] || []).slice().sort(function(x, y){ return (y.b2b ? 1 : 0) - (x.b2b ? 1 : 0) || String(x.property).localeCompare(String(y.property)); }).forEach(function(c){
               var li = document.createElement("li"); var t = document.createElement("span"); t.className = "cp"; t.textContent = roomFirst(c.property); li.appendChild(t);
               var bits = []; if(c.res) bits.push("Booking " + c.res); if(c.guest) bits.push(c.guest);
               /* Booked guests (Bec, 9 Nov; adults and kids, Angus 12 Nov): "2 adults, 3 kids, with a pet", as booked now. */
               var gt = window.phhGuestBits ? window.phhGuestBits(c.adults, c.children, c.infants, c.pets) : "";
               if(gt) bits.push(gt);
-              if(c.b2b) bits.push("back to back");
               if(bits.length){ var m = document.createElement("span"); m.className = "cg"; m.textContent = bits.join(", "); li.appendChild(m); }
+              if(c.b2b){ li.classList.add("cb2b"); var bt = document.createElement("span"); bt.className = "cb2bt"; bt.textContent = "Back to back: next guests arrive the same day"; li.appendChild(bt); }
               list.appendChild(li); });
           }
           function showMonth(ym){
@@ -2516,6 +2520,7 @@ window.PHH_CHECKLIST = {
             for(var k = 0; k < dow(first); k++){ var e = document.createElement("span"); e.className = "cday out"; e.setAttribute("aria-hidden", "true"); strip.appendChild(e); }
             for(var ymd = first; ymd <= last; ymd = addDays(ymd, 1)){
               var n = (byDay[ymd] || []).length, inRange = ymd >= start && ymd <= end;
+              var nb = (byDay[ymd] || []).filter(function(c){ return c.b2b; }).length;
               var b = document.createElement(inRange ? "button" : "span");
               b.className = "cday" + (!inRange ? " out" : n ? "" : " none");
               b.innerHTML = '<span class="dn"></span><span class="dc"></span>';
@@ -2523,7 +2528,8 @@ window.PHH_CHECKLIST = {
               if(inRange){
                 b.type = "button"; b.setAttribute("data-day", ymd);
                 b.querySelector(".dc").textContent = n ? String(n) : "";
-                b.setAttribute("aria-label", dayLabel(ymd) + ": " + (n ? n + (n === 1 ? " clean" : " cleans") : "no cleans"));
+                if(nb){ var tg = document.createElement("span"); tg.className = "db"; tg.textContent = "B2B"; b.appendChild(tg); }
+                b.setAttribute("aria-label", dayLabel(ymd) + ": " + (n ? n + (n === 1 ? " clean" : " cleans") : "no cleans") + (nb ? ", " + nb + " back to back" : ""));
                 if(n){ total += n; if(!pick) pick = ymd; (function(day){ b.addEventListener("click", function(){ pickDay(day); }); })(ymd); } else b.disabled = true;
               } else b.setAttribute("aria-hidden", "true");
               strip.appendChild(b);

@@ -7,7 +7,7 @@
   var f = location.pathname.replace(/^\/checkcleaning-staging\/?/, "") || "index.html";
   location.replace("https://analysis-maker" + ".github.io/phh-clean-check/staging/" + f + location.search + location.hash); } }catch(e){} })();
 </script>
-<meta name="phh-build" content="20261213231205"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="phh-build" content="20261215160411"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <meta name="referrer" content="no-referrer">
 <link rel="manifest" href="manifest.webmanifest">
@@ -4444,6 +4444,7 @@ window.phhAssets = function(host, post, opts){
         var dn = el("button", "btn ghost small", "Done"); dn.type = "button"; dn.title = "Booked or chased";
         dn.addEventListener("click", function(){ dn.disabled = true; rpc("qa_spring_requests_office", { p_code: CODE, p_id: it.id }).then(function(j){ SR.items = j.items || []; srRender(); }).catch(function(){ dn.disabled = false; }); });
         r.appendChild(bk); r.appendChild(dn);
+        var ow = srOwnerBlock(it); if(ow) r.appendChild(ow);
       } else {
         var u = el("button", "btn ghost small", "Undo"); u.type = "button";
         u.addEventListener("click", function(){ u.disabled = true; rpc("qa_spring_requests_office", { p_code: CODE, p_id: it.id, p_undo: true }).then(function(j){ SR.items = j.items || []; srRender(); }).catch(function(){ u.disabled = false; }); });
@@ -4452,7 +4453,93 @@ window.phhAssets = function(host, post, opts){
       box.appendChild(r);
     });
   }
-  window.srqLoad = function(){ rpc("qa_spring_requests_office", { p_code: CODE }).then(function(j){ SR.items = j.items || []; srRender(); }).catch(function(){}); };
+  /* Owner email for a spring clean request (15 Dec 2026, Bella, STAGING). The email address comes from what was saved here,
+     else the owner sheet (Hub), else the owner's own bookings in HomHero (weekly copy). Send only queues it: n8n
+     "PHH Clean Check - Spring Owner Emails" sends it from housekeeping@ as Bella and marks it Owner replied when they answer. */
+  SR.own = {}; SR.open = {};
+  function srFirstOf(s){ s = String(s || "").trim(); var m = s.match(/^[A-Za-z][A-Za-z'\-]*/); return m ? m[0] : ""; }
+  function srDraft(o){
+    var first = (o.first || "").trim();
+    return {
+      subject: "Spring clean for " + (o.property || "your property"),
+      body: "Hi " + (first || "there") + ",\n\n" +
+        "Your housekeeper at " + (o.property || "the property") + " has let us know it's ready for its spring clean.\n\n" +
+        "As part of looking after the property, we organise a spring clean twice a year. It's a deeper clean on top of the regular clean " +
+        "(inside cupboards and appliances, windows, the BBQ, behind furniture and so on) and it helps keep reviews strong through the busy season. " +
+        "It's charged at double the normal clean fee.\n\n" +
+        "Could you let us know a good time for it, or any dates you'd like us to avoid? We'll book it in around your guests and any owner stays.\n\n" +
+        "Kind regards,\nBella\nProfessional Holiday Homes"
+    };
+  }
+  function srSource(o){
+    if(o.emailSource === "sheet") return "From the owner sheet (Hub).";
+    if(o.emailSource === "homhero") return "From the owner's own bookings in HomHero" + (o.hhLastStay ? " (last owner booking " + o.hhLastStay + ")" : "") + ". Check it's the owner and not a friend or family member.";
+    if(o.emailSource) return "Entered here.";
+    return "No owner email in HomHero or the owner sheet. Add it here, and in HomHero so it's there next time.";
+  }
+  function srOwnerAction(o, action, f, btn, msg){
+    btn.disabled = true; msg.textContent = action === "send" ? "Sending..." : "Saving...";
+    var src = o.emailSource && f.email.value.trim().toLowerCase() === String(o.email || "").toLowerCase() ? o.emailSource : "entered";
+    rpc("qa_spring_owner_office", { p_code: CODE, p_action: action, p_id: o.id, p_email: f.email.value, p_first: f.first.value,
+      p_subject: f.subject.value, p_body: f.body.value, p_source: src }).then(function(j){
+      if(j.error){ btn.disabled = false; msg.textContent = j.error; return; }
+      SR.own = {}; (j.items || []).forEach(function(x){ SR.own[x.id] = x; });
+      if(action === "send") SR.open[o.id] = false;
+      srRender();
+    }).catch(function(e){ btn.disabled = false; msg.textContent = e.message || "Didn't save. Try again."; });
+  }
+  function srOwnerBlock(it){
+    var o = SR.own[it.id]; if(!o) return null;
+    var w = el("div", "aq-sub"); w.style.cssText = "flex-basis:100%;margin-top:6px;padding:8px 10px;border:1px solid #d7dde5;background:#f7f9fb";
+    var st = o.status;
+    if(st === "replied"){
+      w.style.borderColor = "#2e7d32"; w.style.background = "#eef7ee";
+      w.appendChild(el("b", "", "Owner replied " + when(o.repliedAt)));
+      if(o.reply) w.appendChild(el("div", "", "“" + o.reply + "”"));
+      w.appendChild(el("div", "", "Full reply is in Help Scout (Housekeeping inbox). Book it below once you have a date."));
+      return w;
+    }
+    if(st === "sent"){ w.appendChild(el("div", "", "Emailed the owner (" + o.email + ") " + when(o.sentAt) + ". Waiting for a reply.")); return w; }
+    if(st === "queued"){
+      w.appendChild(el("div", "", "Sending to " + o.email + (o.queuedBy ? " (" + o.queuedBy + ")" : "") + ". Goes out within 10 minutes." + (o.sendResult ? " " + o.sendResult : "")));
+      var un = el("button", "btn ghost small", "Stop it"); un.type = "button";
+      un.addEventListener("click", function(){ un.disabled = true; rpc("qa_spring_owner_office", { p_code: CODE, p_action: "unqueue", p_id: o.id }).then(function(j){ SR.own = {}; (j.items || []).forEach(function(x){ SR.own[x.id] = x; }); srRender(); }).catch(function(){ un.disabled = false; }); });
+      w.appendChild(un); return w;
+    }
+    var head = el("div", "");
+    head.appendChild(el("span", "", st === "failed" ? "Email to the owner didn't send" + (o.sendResult ? ": " + o.sendResult : "") + ". " : (o.email ? "Owner email: " + o.email + ". " : "No owner email yet. ")));
+    var tg = el("button", "btn small", SR.open[o.id] ? "Hide email" : (st === "failed" ? "Try again" : "Email the owner")); tg.type = "button";
+    tg.addEventListener("click", function(){ SR.open[o.id] = !SR.open[o.id]; srRender(); });
+    head.appendChild(tg); w.appendChild(head);
+    if(!SR.open[o.id]) return w;
+    var d = srDraft(o), f = {};
+    function fld(label, node){ var l = el("label", ""); l.style.cssText = "display:block;margin-top:6px"; l.appendChild(el("div", "", label)); node.style.cssText = "width:100%;box-sizing:border-box;font:inherit;padding:6px"; l.appendChild(node); w.appendChild(l); return node; }
+    f.email = fld("To (owner's email)", document.createElement("input")); f.email.type = "email"; f.email.value = o.email || "";
+    w.appendChild(el("div", "", srSource(o)));
+    if(o.sheetEmail && o.hhEmail && o.sheetEmail.toLowerCase() !== o.hhEmail.toLowerCase()){
+      var alt = o.emailSource === "homhero" ? o.sheetEmail : o.hhEmail;
+      var a = el("button", "btn ghost small", "Use " + alt + " (" + (o.emailSource === "homhero" ? "owner sheet" : "HomHero") + ")"); a.type = "button";
+      a.addEventListener("click", function(){ f.email.value = alt; });
+      var dw = el("div", "", "The owner sheet and HomHero have different emails. "); dw.appendChild(a); w.appendChild(dw);
+    }
+    f.first = fld("Owner first name", document.createElement("input")); f.first.value = o.first ? srFirstOf(o.first) : "";
+    f.subject = fld("Subject", document.createElement("input")); f.subject.value = o.subject || d.subject;
+    f.body = fld("Message", document.createElement("textarea")); f.body.rows = 12; f.body.value = o.body || d.body;
+    f.first.addEventListener("input", function(){ if(!o.body){ f.body.value = f.body.value.replace(/^Hi [^,\n]*,/, "Hi " + (f.first.value.trim() || "there") + ","); } });
+    var bar = el("div", ""); bar.style.marginTop = "8px";
+    var msg = el("span", "aq-sub", "");
+    var send = el("button", "btn small", "Send to owner"); send.type = "button";
+    send.addEventListener("click", function(){ srOwnerAction(o, "send", f, send, msg); });
+    var save = el("button", "btn ghost small", "Save draft"); save.type = "button";
+    save.addEventListener("click", function(){ srOwnerAction(o, "save", f, save, msg); });
+    bar.appendChild(send); bar.appendChild(save); bar.appendChild(msg); w.appendChild(bar);
+    w.appendChild(el("div", "", "Sends from housekeeping@ as Bella. You'll get a ping when the owner replies." + (o.test ? " TEST request: goes to analysis@ only." : "")));
+    return w;
+  }
+  window.srqLoad = function(){
+    rpc("qa_spring_requests_office", { p_code: CODE }).then(function(j){ SR.items = j.items || []; srRender(); }).catch(function(){});
+    rpc("qa_spring_owner_office", { p_code: CODE }).then(function(j){ SR.own = {}; (j.items || []).forEach(function(x){ SR.own[x.id] = x; }); srRender(); }).catch(function(){});
+  };
 })();
 </script>
 </body></html>

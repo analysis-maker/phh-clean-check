@@ -7,7 +7,7 @@
   var f = location.pathname.replace(/^\/checkcleaning-staging\/?/, "") || "index.html";
   location.replace("https://analysis-maker" + ".github.io/phh-clean-check/staging/" + f + location.search + location.hash); } }catch(e){} })();
 </script>
-<meta name="phh-build" content="20261215165523"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="phh-build" content="20261216092102"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <meta name="referrer" content="no-referrer">
 <link rel="manifest" href="manifest.webmanifest">
@@ -111,6 +111,23 @@ td.st{padding:0;width:118px}
 .views .vchip{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line);border-radius:999px;background:#fff;padding:3px 4px 3px 10px;font-size:13px}
 .views .vchip button{border:0;background:none;font:inherit;cursor:pointer;padding:2px 4px;color:var(--teal-ink)}
 .views .vchip .x{color:var(--muted)}
+.ms-rule{margin:0 0 12px;font-size:14px;color:var(--ink)}
+.ms-h{margin:18px 0 6px;font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--teal-ink)}
+.ms-card{background:#fff;border:1px solid var(--line);border-radius:4px;padding:10px 14px;margin:0 0 8px}
+.ms-card.call{border-color:#e3a6a6;background:#fff8f8}
+.ms-top{display:flex;flex-wrap:wrap;gap:8px;align-items:baseline}
+.ms-top b{font-size:15px}
+.ms-n{font-size:13px;color:var(--muted)}
+.ms-list{margin:6px 0 0;padding-left:18px;font-size:13px}
+.ms-acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;align-items:center}
+.ms-acts input,.ms-acts select{font:inherit;padding:5px 6px}
+.ms-acts input[type=text]{flex:1;min-width:180px}
+.ms-msg textarea{width:100%;box-sizing:border-box;font:inherit;padding:6px;margin-top:6px}
+.ms-log{font-size:12px;color:var(--muted);margin-top:6px}
+.ts-only{font-size:13px;display:flex;gap:4px;align-items:center;white-space:nowrap}
+.ts-list{columns:2;column-gap:24px;font-size:14px;margin-top:6px}
+.ts-list label{display:flex;gap:6px;align-items:center;padding:3px 0;break-inside:avoid}
+@media(max-width:640px){.ts-list{columns:1}}
 .box2{background:#fff;border:1px solid var(--line);border-radius:4px;padding:12px 16px;margin-top:14px}
 .box2 h3{margin:0 0 4px;font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--teal-ink)}
 .box2 .hint{margin:0 0 10px;color:var(--muted);font-size:13px}
@@ -578,6 +595,7 @@ html,body{overflow-x:clip}
   <button class="tab" role="tab" data-tab="today" aria-selected="false" id="tabToday" hidden>Today</button>
   <button class="tab" role="tab" data-tab="cleans" aria-selected="true">Cleans</button>
   <button class="tab" role="tab" data-tab="attention" aria-selected="false">Needs attention<span class="n" id="attnN" hidden></span></button>
+  <button class="tab" role="tab" data-tab="miss" aria-selected="false">Missed checks<span class="n" id="msN" hidden></span></button>
   <button class="tab" role="tab" data-tab="hk" aria-selected="false">Housekeepers</button>
   <button class="tab" role="tab" data-tab="props" aria-selected="false">Properties</button>
   <button class="tab" role="tab" data-tab="spring" aria-selected="false">Spring cleans<span class="n" id="springN" hidden></span></button>
@@ -785,6 +803,11 @@ html,body{overflow-x:clip}
   </section>
 
   <!-- Batch 4 (8 Nov 2026, staging): inspections (items 11 and 13). Office only: housekeepers never see inspection results. -->
+  <section id="msView" hidden>
+    <p class="ms-rule">Clean checks missed in the last 7 days. <b>One miss:</b> send a message (night staff can do these). <b>Two or more since the last call:</b> phone them (Bella, or CST when it's quiet). Logging a call starts their count again; a message doesn't.</p>
+    <p class="msg" id="msMsg"></p>
+    <div id="msList"></div>
+  </section>
   <section id="wnView" hidden>
     <div class="wn-rule" id="wnRule"></div>
     <div class="sc-sum" id="wnSum"></div>
@@ -905,6 +928,13 @@ html,body{overflow-x:clip}
       <h3>Asset register</h3>
       <p class="hint">Appliances, hot water system and the like for one property: brand, model, install date, warranty and a photo of the label. Angus sees and edits the same list on the maintenance dashboard.</p>
       <div id="assetHost"></div>
+    </div>
+    <div class="box2" id="tsBox" hidden>
+      <h3>Triple sheet houses</h3>
+      <p class="hint">Tick the houses that are triple sheeted. Housekeepers then see "Triple sheet house" on that clean in their list and at the top of the clean: one fitted sheet, the doona between two flat sheets, no doona cover, one extra flat sheet per bed from the office.</p>
+      <div class="row"><div class="grow"><input type="search" id="tsQ" placeholder="Type to filter properties" aria-label="Filter properties"></div><label class="ts-only"><input type="checkbox" id="tsOnly"> Ticked only</label></div>
+      <p class="msg" id="tsMsg"></p>
+      <div id="tsList" class="ts-list"></div>
     </div>
     <div class="issues" id="issues" hidden></div>
     <div class="tablewrap"><table class="hk"><thead id="insHead"></thead><tbody id="insRows"></tbody></table></div>
@@ -1205,7 +1235,7 @@ html,body{overflow-x:clip}
   if(!/^\d{4}-\d{2}-\d{2}$/.test(state.date)) state.date = sydToday();
   /* Deep links (Ask PHH): ?tab=cleans|attention|hk|props &status= &who= &q= &open=<booking> */
   var LINK = { tab: params.get("tab") || "", open: params.get("open") || "" };
-  if(["cleans","attention","hk","props","spring","cons","reviews","scores","warn","cover","insp","sched","fb"].indexOf(LINK.tab) >= 0) state.tab = LINK.tab; else LINK.tab = "";
+  if(["miss","cleans","attention","hk","props","spring","cons","reviews","scores","warn","cover","insp","sched","fb"].indexOf(LINK.tab) >= 0) state.tab = LINK.tab; else LINK.tab = "";
   if(["checked","missing","cleaned","waiting","inprog","notstarted"].indexOf(params.get("status") || "") >= 0) state.status = params.get("status");
   state.who = (params.get("who") || "").slice(0, 120); state.q = (params.get("q") || "").slice(0, 120);
   if(/^[A-Za-z0-9-]{3,40}$/.test(LINK.open)) state.open[LINK.open] = true; else LINK.open = "";
@@ -3367,18 +3397,19 @@ html,body{overflow-x:clip}
   if(CODE) setTimeout(function(){ cvPost("board", {}).then(function(j){ CV.board = j; cvRender(); }).catch(function(){}); }, 1500);
   function cvTab(){ if(!$("cvDate").value){ $("cvDate").value = sydToday(); $("cvDate").min = sydToday(); cvLoadCleans(); } cvBoard(); }
 
-  var TITLES = { today:"Today", fb:"Housekeeper feedback", cover:"Cover shifts", cleans:"Cleaning", attention:"Needs attention", hk:"Housekeepers", props:"Properties", spring:"Spring cleans", cons:"Consumables", reviews:"Reviews", scores:"Scores", warn:"Warnings", insp:"Inspections", sched:"Schedule" };
+  var TITLES = { miss:"Missed clean checks", today:"Today", fb:"Housekeeper feedback", cover:"Cover shifts", cleans:"Cleaning", attention:"Needs attention", hk:"Housekeepers", props:"Properties", spring:"Spring cleans", cons:"Consumables", reviews:"Reviews", scores:"Scores", warn:"Warnings", insp:"Inspections", sched:"Schedule" };
   function setTab(t){
     state.tab = t;
     document.querySelectorAll(".tab").forEach(function(b){ b.setAttribute("aria-selected", String(b.getAttribute("data-tab") === t)); });
     $("sectionTitle").textContent = TITLES[t];
     var td = t === "today"; $("tdView").hidden = !td; if(td && window.PHHToday) window.PHHToday.load($("tdView"), CODE);
+    var ms = t === "miss"; $("msView").hidden = !ms; if(ms && window.msLoad) window.msLoad();
     var fbt = t === "fb"; var day = t === "cleans" || t === "attention", spring = t === "spring", cons = t === "cons", rv = t === "reviews", insp = t === "insp", sched = t === "sched", scr = t === "scores", wn = t === "warn", cv = t === "cover";
     var aq = t === "attention" && !window.aqDayMode;
     $("dayView").hidden = !day || aq; $("aqView").hidden = !aq; if(aq && window.aqLoad) window.aqLoad();
-$("insView").hidden = td || day || spring || cons || rv || insp || sched || scr || wn || cv || fbt; $("fbView").hidden = !fbt; if(fbt && window.fbLoad) window.fbLoad(); if(spring && window.srqLoad) window.srqLoad(); $("wnView").hidden = !wn; $("cvView").hidden = !cv; $("scView").hidden = !scr; $("springView").hidden = !spring; $("consView").hidden = !cons; $("rvView").hidden = !rv;
+$("insView").hidden = ms || td || day || spring || cons || rv || insp || sched || scr || wn || cv || fbt; $("fbView").hidden = !fbt; if(fbt && window.fbLoad) window.fbLoad(); if(spring && window.srqLoad) window.srqLoad(); $("wnView").hidden = !wn; $("cvView").hidden = !cv; $("scView").hidden = !scr; $("springView").hidden = !spring; $("consView").hidden = !cons; $("rvView").hidden = !rv;
     $("b4InspView").hidden = !insp; $("b4SchedView").hidden = !sched;
-    $("pcBox").hidden = t !== "props"; $("assetBox").hidden = t !== "props"; if(t === "props"){ pcInit(); assetsInit(); }
+    $("pcBox").hidden = t !== "props"; $("assetBox").hidden = t !== "props"; $("tsBox").hidden = t !== "props"; if(t === "props" && window.tsLoad) window.tsLoad(); if(t === "props"){ pcInit(); assetsInit(); }
     if(insp){ inspLoad(); }
     else if(sched){ schedTab(); }
     else if(scr){ scLoad(); }
@@ -3386,7 +3417,7 @@ $("insView").hidden = td || day || spring || cons || rv || insp || sched || scr 
     else if(cv){ cvTab(); }
     else if(rv){ if(RV.data) rvRender(); else rvLoad(); }
     else if(cons){ $("consMsg").className = "msg"; $("consMsg").textContent = "Loading..."; consLoad(true).catch(function(e){ $("consMsg").className = "msg err"; $("consMsg").textContent = e.message; }); }
-    else if(td){} else if(spring) spLoad(); else if(fbt){} else if(day){ if(state.rows.length) renderRows(); } else loadIns();
+    else if(td || ms){} else if(spring) spLoad(); else if(fbt){} else if(day){ if(state.rows.length) renderRows(); } else loadIns();
   }
   /* 26 Nov 2026 (Bella): tapping the Cleans tab always goes back to today. Other tabs keep the day you were on. */
   document.querySelectorAll(".tab").forEach(function(b){ b.addEventListener("click", function(){
@@ -4305,6 +4336,128 @@ window.phhAssets = function(host, post, opts){
     b.addEventListener("click", function(){ ["phh-staff-code","phh-staff-view","phh-owner-code"].forEach(function(k){ try{ localStorage.removeItem(k); }catch(x){} }); location.replace("./"); });
     document.body.appendChild(b); }
   if(document.readyState === "loading") document.addEventListener("DOMContentLoaded", add); else add(); }catch(e){} })();
+</script>
+<script>
+/* Missed clean checks (16 Dec 2026 weekly team meeting, Bianca and Bella): one tab listing who missed clean checks in the last
+   7 days. One miss = a message (night staff can send it); two or more since the last logged call = phone them (Bella, CST when
+   quiet). Logging a call resets their count; logging a message doesn't. Rpc qa_misses_office. Nothing is sent from here.
+   Triple sheet houses (same meeting): office ticks the houses in Properties; the housekeeper app shows a line on those cleans.
+   Rpcs qa_triple_office / qa_triple_for. */
+(function(){
+  var $ = function(id){ return document.getElementById(id); };
+  if(!$("msView")) return;
+  var CODE = ""; try{ CODE = localStorage.getItem("phh-staff-code") || ""; }catch(e){}
+  var RPC = "https://rxhpnowszmetjxbwylil" + ".supabase.co/rest/v1/rpc/";
+  var KEY = "sb_publishable_JaFEZTFufkk0hrminCZdXQ_fQFJ0kLb";
+  function rpc(fn, body){
+    return fetch(RPC + fn, { method:"POST", headers:{ "content-type":"application/json", "apikey":KEY }, body: JSON.stringify(body) })
+      .then(function(r){ return r.json(); }).then(function(j){ if(j && j.error) throw new Error(j.error); if(j && j.message && j.code) throw new Error("Could not do that. Try again."); return j; });
+  }
+  function el(tag, cls, text){ var e = document.createElement(tag); if(cls) e.className = cls; if(text !== undefined && text !== null) e.textContent = text; return e; }
+  function day(d){ return d ? new Date(String(d).slice(0,10) + "T12:00:00Z").toLocaleDateString("en-AU", { weekday:"short", day:"numeric", month:"short", timeZone:"UTC" }) : ""; }
+  function when(ts){ return ts ? new Date(ts).toLocaleString("en-AU", { weekday:"short", day:"numeric", month:"short", hour:"numeric", minute:"2-digit", timeZone:"Australia/Sydney" }) : ""; }
+  function first(n){ var b = String(n || "").replace(/\s*\(.*\)\s*$/, "").trim(); var m = b.match(/^(\S+)\s*&\s*(\S+)/); return m ? m[1] + " & " + m[2] : (b.split(/\s+/)[0] || "there"); }
+  function short(n){ return String(n || "").replace(/\s*\(.*\)\s*$/, "").trim(); }
+  function prop(n){ return String(n || "").split(" - ")[0].trim(); }
+  function draft(it){
+    var list = it.misses.slice(-Math.max(1, it.sinceCall)), many = list.length > 1;
+    var what = list.map(function(m){ return prop(m.property) + " (" + day(m.date).replace(",", "") + ")"; });
+    what = what.length > 1 ? what.slice(0, -1).join(", ") + " and " + what[what.length - 1] : what[0];
+    var hh = list.some(function(m){ return m.hh; });
+    return "Hi " + first(it.name) + ", thanks for getting " + what + " done. " +
+      (hh ? "It looks like " + (many ? "they were" : "it was") + " ticked off in HomHero, but the clean check" + (many ? "s" : "") + " didn't come through in the Clean Check app. "
+          : "We didn't get a clean check from the Clean Check app for " + (many ? "them" : "it") + ". ") +
+      "When you can, please do your clean checks in the app (checklist and photos), as that's where we get the photos from now. " +
+      (it.neverSignedIn ? "If you haven't been able to get into the app yet, your code is in the welcome email from Professional Holiday Homes, or just let me know and I'll send it again. " : "If anything stopped it working, just let me know and we'll sort it out. ") +
+      "Thanks so much!";
+  }
+  function copyText(t, ta){
+    if(navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(t).then(function(){ return true; }, legacy);
+    return Promise.resolve(legacy());
+    function legacy(){ try { ta.focus(); ta.select(); return document.execCommand("copy"); } catch(e){ return false; } }
+  }
+  var M = { items: [], busy: false };
+  function log(it, kind, outcome, note, msgEl){
+    if(M.busy) return; M.busy = true; if(msgEl) msgEl.textContent = "Saving...";
+    rpc("qa_misses_office", { p_code: CODE, p_action: "log", p_cleaner: it.cleanerId, p_kind: kind, p_outcome: outcome || null, p_note: note || null, p_res: it.misses.map(function(m){ return String(m.res); }) })
+      .then(function(j){ M.busy = false; M.items = j.items || []; render(); })
+      .catch(function(e){ M.busy = false; if(msgEl) msgEl.textContent = e.message; });
+  }
+  function card(it){
+    var call = it.action === "call", c = el("div", "ms-card" + (call ? " call" : ""));
+    var top = el("div", "ms-top"); top.appendChild(el("b", "", short(it.name)));
+    top.appendChild(el("span", "ms-n", it.sinceCall + " missed" + (it.lastCall ? " since the last call (" + when(it.lastCall) + ")" : " in the last 7 days") + (it.neverSignedIn ? ". Never signed in to Clean Check." : "")));
+    c.appendChild(top);
+    var ul = el("ul", "ms-list"); it.misses.forEach(function(m){ ul.appendChild(el("li", "", prop(m.property) + ", " + day(m.date) + (m.hh ? " (ticked in HomHero)" : " (not ticked anywhere)"))); }); c.appendChild(ul);
+    var acts = el("div", "ms-acts"), msg = el("span", "ms-n", "");
+    if(call){
+      if(it.mobile){ var a = el("a", "btn small", "Call " + String(it.mobile)); a.href = "tel:" + String(it.mobile).replace(/[^\d+]/g, ""); acts.appendChild(a); }
+      else acts.appendChild(el("span", "ms-n", "No mobile on file."));
+      var out = el("select"); ["Spoke to them", "Left a voicemail", "No answer"].forEach(function(o){ var op = el("option", "", o); op.value = o; out.appendChild(op); });
+      var note = el("input"); note.type = "text"; note.maxLength = 500; note.placeholder = "What they said (optional)";
+      var done = el("button", "btn small", "Log call"); done.type = "button";
+      done.addEventListener("click", function(){ log(it, "call", out.value, note.value, msg); });
+      acts.appendChild(out); acts.appendChild(note); acts.appendChild(done);
+    } else {
+      var box = el("div", "ms-msg"), ta = el("textarea"); ta.rows = 5; ta.maxLength = 2000; ta.value = draft(it); box.appendChild(ta);
+      var go = el("button", "btn small", it.slack ? "Copy and open Slack" : "Copy message"); go.type = "button";
+      var only = it.slack ? el("button", "btn ghost small", "Copy only") : null; if(only) only.type = "button";
+      var mark = el("button", "btn ghost small", "Sent it another way"); mark.type = "button";
+      function send(openSlack){
+        var win = openSlack ? window.open("https://profhh.slack.com/team/" + encodeURIComponent(it.slack), "_blank") : null; if(win) try { win.opener = null; } catch(e){}
+        copyText(ta.value.trim(), ta).then(function(ok){ log(it, "message", openSlack ? "Slack" : "Copied", ta.value.trim().slice(0, 500), msg); });
+      }
+      go.addEventListener("click", function(){ send(!!it.slack); });
+      if(only) only.addEventListener("click", function(){ send(false); });
+      mark.addEventListener("click", function(){ log(it, "message", "Other", null, msg); });
+      c.appendChild(box); acts.appendChild(go); if(only) acts.appendChild(only); acts.appendChild(mark);
+      acts.appendChild(el("span", "ms-n", it.slack ? "Opens their Slack: tap Message, paste and send." : "Not on our Slack: paste it into a text or email."));
+    }
+    acts.appendChild(msg); c.appendChild(acts);
+    if((it.log || []).length) c.appendChild(el("div", "ms-log", "Last contact: " + it.log.slice(0, 3).map(function(l){ return (l.kind === "call" ? "Call" : "Message") + (l.outcome ? " (" + l.outcome + ")" : "") + " by " + (l.by || "office") + ", " + when(l.at) + (l.note && l.kind === "call" ? ": " + l.note : ""); }).join(" | ")));
+    return c;
+  }
+  function render(){
+    var host = $("msList"); host.innerHTML = "";
+    var calls = M.items.filter(function(i){ return i.action === "call"; }), msgs = M.items.filter(function(i){ return i.action === "message"; }), watch = M.items.filter(function(i){ return i.action === "watch"; });
+    var n = $("msN"); if(n){ n.textContent = calls.length ? String(calls.length) : ""; n.hidden = !calls.length; }
+    $("msMsg").className = "msg"; $("msMsg").textContent = M.items.length ? "" : "No missed clean checks in the last 7 days.";
+    if(calls.length){ host.appendChild(el("h3", "ms-h", "Call these (" + calls.length + "): two or more missed")); calls.forEach(function(i){ host.appendChild(card(i)); }); }
+    if(msgs.length){ host.appendChild(el("h3", "ms-h", "Message these (" + msgs.length + "): one missed")); msgs.forEach(function(i){ host.appendChild(card(i)); }); }
+    if(watch.length){ host.appendChild(el("h3", "ms-h", "Already messaged (" + watch.length + "): call if they miss another")); watch.forEach(function(i){ var c = card(i); host.appendChild(c); }); }
+  }
+  window.msLoad = function(){
+    $("msMsg").className = "msg"; $("msMsg").textContent = "Loading...";
+    rpc("qa_misses_office", { p_code: CODE }).then(function(j){ M.items = j.items || []; render(); })
+      .catch(function(e){ $("msMsg").className = "msg err"; $("msMsg").textContent = e.message; });
+  };
+  /* Badge on the tab at sign-in. */
+  if(CODE) rpc("qa_misses_office", { p_code: CODE }).then(function(j){ var c = (j.items || []).filter(function(i){ return i.action === "call"; }).length, n = $("msN"); if(n){ n.textContent = c ? String(c) : ""; n.hidden = !c; } }).catch(function(){});
+
+  /* Triple sheet houses (Properties tab). */
+  var T = { items: [], loaded: false };
+  function tsRender(){
+    var q = ($("tsQ").value || "").trim().toLowerCase(), only = $("tsOnly").checked, host = $("tsList"); host.innerHTML = "";
+    var on = T.items.filter(function(i){ return i.on; }).length;
+    $("tsMsg").className = "msg"; $("tsMsg").textContent = on + " of " + T.items.length + " houses ticked as triple sheet.";
+    T.items.filter(function(i){ return (!only || i.on) && (!q || String(i.name).toLowerCase().indexOf(q) >= 0); }).forEach(function(i){
+      var l = el("label"), cb = el("input"); cb.type = "checkbox"; cb.checked = !!i.on;
+      cb.addEventListener("change", function(){
+        cb.disabled = true;
+        rpc("qa_triple_office", { p_code: CODE, p_action: "set", p_property: i.id, p_on: cb.checked }).then(function(j){ T.items = j.items || []; tsRender(); })
+          .catch(function(e){ cb.disabled = false; cb.checked = !cb.checked; $("tsMsg").className = "msg err"; $("tsMsg").textContent = e.message; });
+      });
+      l.appendChild(cb); l.appendChild(el("span", "", prop(i.name))); host.appendChild(l);
+    });
+  }
+  window.tsLoad = function(){
+    if(T.loaded) return tsRender();
+    $("tsMsg").className = "msg"; $("tsMsg").textContent = "Loading...";
+    rpc("qa_triple_office", { p_code: CODE }).then(function(j){ T.items = j.items || []; T.loaded = true; tsRender(); })
+      .catch(function(e){ $("tsMsg").className = "msg err"; $("tsMsg").textContent = e.message; });
+  };
+  $("tsQ").addEventListener("input", tsRender); $("tsOnly").addEventListener("change", tsRender);
+})();
 </script>
 <script>
 /* Housekeeper feedback (23 Nov 2026, Bella: "filter the feedback Process Street into Clean Check ... sent as a notification ...

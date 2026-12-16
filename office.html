@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en-AU"><head><meta charset="utf-8"><meta name="phh-build" content="20261216093508"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<html lang="en-AU"><head><meta charset="utf-8"><meta name="phh-build" content="20261216093538"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <meta name="referrer" content="no-referrer">
 <link rel="manifest" href="manifest.webmanifest">
@@ -4537,7 +4537,7 @@ window.phhAssets = function(host, post, opts){
       .catch(function(e){ M.busy = false; if(msgEl) msgEl.textContent = e.message; });
   }
   function card(it){
-    var call = it.action === "call", c = el("div", "ms-card" + (call ? " call" : ""));
+    var call = it.action !== "message", c = el("div", "ms-card" + (it.action === "call" ? " call" : ""));
     var top = el("div", "ms-top"); top.appendChild(el("b", "", short(it.name)));
     top.appendChild(el("span", "ms-n", it.sinceCall + " missed" + (it.lastCall ? " since the last call (" + when(it.lastCall) + ")" : " in the last 7 days") + (it.neverSignedIn ? ". Never signed in to Clean Check." : "")));
     c.appendChild(top);
@@ -4600,7 +4600,7 @@ window.phhAssets = function(host, post, opts){
         rpc("qa_triple_office", { p_code: CODE, p_action: "set", p_property: i.id, p_on: cb.checked }).then(function(j){ T.items = j.items || []; tsRender(); })
           .catch(function(e){ cb.disabled = false; cb.checked = !cb.checked; $("tsMsg").className = "msg err"; $("tsMsg").textContent = e.message; });
       });
-      l.appendChild(cb); l.appendChild(el("span", "", prop(i.name))); host.appendChild(l);
+      l.appendChild(cb); l.appendChild(el("span", "", String(i.name || ""))); host.appendChild(l);
     });
   }
   window.tsLoad = function(){
@@ -4610,6 +4610,11 @@ window.phhAssets = function(host, post, opts){
       .catch(function(e){ $("tsMsg").className = "msg err"; $("tsMsg").textContent = e.message; });
   };
   $("tsQ").addEventListener("input", tsRender); $("tsOnly").addEventListener("change", tsRender);
+  /* Opened straight on a tab (?tab=miss or props) before this script loaded. */
+  var msLoaded = false, tsSeen = false;
+  function wake(){ if(!$("msView").hidden && !msLoaded){ msLoaded = true; window.msLoad(); } if(!$("tsBox").hidden && !tsSeen){ tsSeen = true; window.tsLoad(); } if($("msView").hidden) msLoaded = false; if($("tsBox").hidden) tsSeen = false; }
+  try{ var mo = new MutationObserver(wake); mo.observe($("msView"), { attributes:true, attributeFilter:["hidden"] }); mo.observe($("tsBox"), { attributes:true, attributeFilter:["hidden"] }); }catch(e){}
+  wake();
 })();
 </script>
 <script>

@@ -7,7 +7,7 @@
   var f = location.pathname.replace(/^\/checkcleaning-staging\/?/, "") || "index.html";
   location.replace("https://analysis-maker" + ".github.io/phh-clean-check/staging/" + f + location.search + location.hash); } }catch(e){} })();
 </script>
-<meta name="phh-build" content="20261216092102"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="phh-build" content="20261216092334"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <meta name="referrer" content="no-referrer">
 <link rel="manifest" href="manifest.webmanifest">
@@ -4384,7 +4384,7 @@ window.phhAssets = function(host, post, opts){
       .catch(function(e){ M.busy = false; if(msgEl) msgEl.textContent = e.message; });
   }
   function card(it){
-    var call = it.action === "call", c = el("div", "ms-card" + (call ? " call" : ""));
+    var call = it.action !== "message", c = el("div", "ms-card" + (it.action === "call" ? " call" : ""));
     var top = el("div", "ms-top"); top.appendChild(el("b", "", short(it.name)));
     top.appendChild(el("span", "ms-n", it.sinceCall + " missed" + (it.lastCall ? " since the last call (" + when(it.lastCall) + ")" : " in the last 7 days") + (it.neverSignedIn ? ". Never signed in to Clean Check." : "")));
     c.appendChild(top);
@@ -4457,6 +4457,9 @@ window.phhAssets = function(host, post, opts){
       .catch(function(e){ $("tsMsg").className = "msg err"; $("tsMsg").textContent = e.message; });
   };
   $("tsQ").addEventListener("input", tsRender); $("tsOnly").addEventListener("change", tsRender);
+  /* Opened straight on a tab (?tab=miss or props) before this script loaded. */
+  if(!$("msView").hidden) window.msLoad();
+  if(!$("tsBox").hidden) window.tsLoad();
 })();
 </script>
 <script>

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="phh-build" content="20261215165523"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<html lang="en"><head><meta charset="utf-8"><meta name="phh-build" content="20261216091144"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <meta name="referrer" content="no-referrer">
 <link rel="manifest" href="manifest.webmanifest">
@@ -205,6 +205,7 @@ window.PHH_API = window.PHH_API || "";
   var qs = new URLSearchParams(location.search);
   var id = qs.get("id") || "";
   if(qs.get("from") === "officelist"){ var bo = $("back"); bo.href = "./"; bo.hidden = false; bo.style.margin = "0 0 12px"; bo.style.display = "block"; }
+  if(qs.get("from") === "team"){ var bt = $("back"); bt.href = "./"; bt.textContent = "\u2039 Back to my cleans"; bt.hidden = false; bt.style.margin = "0 0 12px"; bt.style.display = "block"; }
   if(qs.get("from") === "maint"){ var bm = $("back"); bm.href = "maintenance.html"; bm.hidden = false; bm.style.margin = "0 0 12px"; bm.style.display = "block"; }
   if(qs.get("from") === "office"){ var bk = $("back"), dt = qs.get("date") || ""; bk.href = "office.html" + (/^\d{4}-\d{2}-\d{2}$/.test(dt) ? "?date=" + dt : ""); bk.hidden = false; bk.style.margin = "0 0 12px"; bk.style.display = "block"; }
   /* Owner view: same record, without the office-only flags, booking number and HomHero job status. */

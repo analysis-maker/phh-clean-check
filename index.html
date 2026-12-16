@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="phh-build" content="20261216091144"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<html lang="en"><head><meta charset="utf-8"><meta name="phh-build" content="20261216093416"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#ffffff">
@@ -10,6 +10,14 @@
 <link rel="icon" type="image/png" sizes="180x180" href="icon-180.png">
 <link rel="preload" href="raleway-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preconnect" href="https://rxhpnowszmetjxbwylil.supabase.co" crossorigin>
+<script>/* Triple sheet houses (16 Dec 2026): which of these bookings are at houses the office ticked. */
+window.phhTriple = function(code, res, cb){
+    if(!code || !res.length) return;
+    fetch("https://rxhpnowszmetjxbwylil" + ".supabase.co/rest/v1/rpc/qa_triple_for", { method:"POST",
+      headers:{ "content-type":"application/json", "apikey":"sb_publishable_JaFEZTFufkk0hrminCZdXQ_fQFJ0kLb" }, body: JSON.stringify({ p_code: code, p_res: res }) })
+      .then(function(r){ return r.ok ? r.json() : null; })
+      .then(function(j){ var set = {}; ((j && j.res) || []).forEach(function(r){ set[String(r)] = true; }); cb(set); }).catch(function(){});
+  };</script>
 <script>window.PHH_API = "https://rxhpnowszmetjxbwylil.supabase.co/functions/v1/clean-api";</script>
 <script>
 /* Self-update (tools/bump_build.py): if this copy is older than the live page, reopen it fresh.
@@ -395,6 +403,7 @@ input,textarea,select{font-size:19px}
 /* Back to back on the cleans list (Belinda, 14 Nov): yellow like the old app */
 #picklist .item.b2b .pickrow{background:#fff6d6;border-color:#f1d58a}
 #picklist .sub.b2bt{color:#7a5a00;font-weight:600}
+#picklist .sub.tst{color:#7a5a00;font-weight:600}
 #picklist li{flex-wrap:wrap}
 .teamrow{flex-basis:100%;display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 10px 14px;font-size:.85rem;color:var(--muted)}
 .teamrow button{border:1px solid var(--line);border-radius:999px;padding:5px 12px;background:var(--surface);color:var(--ink);font:inherit;font-weight:600;cursor:pointer}
@@ -516,6 +525,7 @@ input,textarea,select{font-size:19px}
       <div class="keys" id="hhkeys" hidden><b>Entry</b><span id="hhkeystext"></span></div>
       <p class="trow" id="hhaddr" hidden></p>
       <p class="trow ok" id="glbox" hidden></p>
+      <p class="trow warn" id="hhtriple" hidden></p>
       <p class="trow warn" id="hhb2b" hidden></p>
       <p class="trow" id="hhnext" hidden></p>
       <p class="trow" id="hhguests" hidden></p>
@@ -1138,11 +1148,14 @@ window.PHH_CHECKLIST = {
   /* The housekeeper's HomHero Cleaner page for this clean. Without a numeric booking (demo), the portal home. */
   function portalUrl(){ var r = String((clean && clean.res) || RES || ""); return /^\d{1,12}$/.test(r) ? CL.maintenanceUrl.replace("{res}", r) : "https://cleaner.homhero.com.au/app"; }
   /* Next guests, back to back and the booking's housekeeping note (office-api, only for the cleaner on this clean). */
+
   function hhInfo(){
     var box = $("hhinfo"); if(!box) return;
     $("hhlink").href = portalUrl(); box.hidden = false;
     var code = ""; try{ code = localStorage.getItem("phh-cleaner-code") || ""; }catch(e){}
     if(!code || !RES) return;
+    /* Triple sheet houses (16 Dec 2026 team meeting, Bella): the office ticks them in Properties. */
+    if(window.phhTriple) window.phhTriple(code, [String(RES)], function(set){ if(set[String(RES)]){ $("hhtriple").textContent = "Triple sheet house: 1 fitted sheet on the mattress, then the doona between 2 flat sheets. No doona cover. Bring 1 extra flat sheet per bed from the office."; $("hhtriple").hidden = false; } });
     /* clean-api /clean-extra (2 Nov): same as office-api's, and also works for a member of the housekeeper's team. */
     fetch(API + "/clean-extra", { method:"POST", headers:{ "content-type":"application/json" }, body: JSON.stringify({ code: code, res: RES }) })
       .then(function(r){ return r.ok ? r.json() : null; })
@@ -2506,6 +2519,20 @@ window.PHH_CHECKLIST = {
     }
     /* Back to back (Belinda, 14 Nov): bookings where the next guests arrive the same day, from qa_coming_up "b2b".
        Shown on the cleans list before opening a clean, like the old app's yellow rows. */
+    /* Triple sheet houses (16 Dec 2026): a line under the clean in the list so the housekeeper brings the right linen. */
+    function markTriple(){
+      var code = ""; try{ code = localStorage.getItem("phh-cleaner-code") || ""; }catch(x){}
+      var rows = document.querySelectorAll("#picklist .pickrow[data-res]"), res = [];
+      Array.prototype.forEach.call(rows, function(b){ res.push(String(b.getAttribute("data-res"))); });
+      if(!code || !res.length || !window.phhTriple) return;
+      window.phhTriple(code, res, function(set){
+        Array.prototype.forEach.call(document.querySelectorAll("#picklist .pickrow[data-res]"), function(b){
+          var on = !!set[b.getAttribute("data-res")], txt = b.querySelector(".txt"), t = txt && txt.querySelector(".tst");
+          if(on && txt && !t){ t = document.createElement("span"); t.className = "sub tst"; t.textContent = "Triple sheet house: bring 1 extra flat sheet per bed"; txt.appendChild(t); }
+          if(!on && t) t.remove();
+        });
+      });
+    }
     function markB2B(){
       var set = window.phhB2B || {};
       Array.prototype.forEach.call(document.querySelectorAll("#picklist .pickrow[data-res]"), function(b){
@@ -2570,7 +2597,7 @@ window.PHH_CHECKLIST = {
         li.appendChild(b); ul.appendChild(li);
       });
       ul.hidden = !list.length;
-      markB2B(); markTeam();
+      markB2B(); markTeam(); markTriple();
       msg(list.length ? "" : "No property matches. If your clean is missing, call the PHH office.");
     }
     function reset(t, err){
@@ -2601,7 +2628,7 @@ window.PHH_CHECKLIST = {
           /* Staff: office view, or the maintenance dashboard for a maintenance code (staging asks office-api which one). */
           return fetch(OFFICE_API + "-v2/login", { method:"POST", headers:{ "content-type":"application/json" }, body: JSON.stringify({ code: code }) })
             .then(function(r){ return r.ok ? r.json() : {}; }).catch(function(){ return {}; })
-            .then(function(v){ var mv = v && v.view === "maintenance"; try{ localStorage.setItem("phh-staff-view", mv ? "maintenance" : "office"); }catch(e){} location.href = mv ? "maintenance.html?v=1112b" : "office.html?v=1215b"; });
+            .then(function(v){ var mv = v && v.view === "maintenance"; try{ localStorage.setItem("phh-staff-view", mv ? "maintenance" : "office"); }catch(e){} location.href = mv ? "maintenance.html?v=1112b" : "office.html?v=1216a"; });
         })
         .catch(function(e){ reset(e.message, true); });
     }
@@ -2847,7 +2874,7 @@ window.PHH_CHECKLIST = {
         loadList(v);
       });
     }
-    $("hubstaff").addEventListener("click", function(){ var h = hubSaved(); if(!h || !h.staff) return; try{ localStorage.setItem("phh-staff-code", h.staff); localStorage.setItem("phh-staff-view", "office"); }catch(e){} location.href = "office.html?v=1215b"; });
+    $("hubstaff").addEventListener("click", function(){ var h = hubSaved(); if(!h || !h.staff) return; try{ localStorage.setItem("phh-staff-code", h.staff); localStorage.setItem("phh-staff-view", "office"); }catch(e){} location.href = "office.html?v=1216a"; });
     $("hubowner").addEventListener("click", function(){ var h = hubSaved(); if(!h || !h.owner) return; try{ localStorage.setItem("phh-owner-code", h.owner); }catch(e){} location.href = "owner.html"; });
     $("hubclean").addEventListener("click", function(){ var h = hubSaved(); if(!h || !h.cleaner) return; $("hubbox").hidden = true; if($("hubback")){ $("hubback").textContent = "\u2190 " + (h.name ? h.name + "'s menu" : "Menu"); $("hubback").hidden = false; } var du = document.querySelector("#pick .due"); if(du) du.hidden = false; loadList(h.cleaner); });
     $("hubout").addEventListener("click", function(e){ e.preventDefault(); try{ localStorage.removeItem(HUB_KEY); }catch(x){} $("hubbox").hidden = true; $("code").value = ""; reset(""); });
@@ -2868,7 +2895,7 @@ window.PHH_CHECKLIST = {
     $("switchcode").addEventListener("click", function(e){ e.preventDefault(); $("code").value = ""; reset(""); });
     var staffSaved = ""; try{ staffSaved = localStorage.getItem("phh-staff-code") || ""; }catch(e){}
     var staffView = ""; try{ staffView = localStorage.getItem("phh-staff-view") || ""; }catch(e){}
-    if(staffSaved){ location.replace(staffView === "maintenance" ? "maintenance.html?v=1112b" : "office.html?v=1215b"); return; }
+    if(staffSaved){ location.replace(staffView === "maintenance" ? "maintenance.html?v=1112b" : "office.html?v=1216a"); return; }
     var ownerSaved = ""; try{ ownerSaved = localStorage.getItem("phh-owner-code") || ""; }catch(e){}
     if(ownerSaved){ location.replace("owner.html"); return; }
     var saved = ""; try{ saved = localStorage.getItem(KEY) || ""; }catch(e){}

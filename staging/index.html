@@ -276,6 +276,18 @@ a.textlink{display:inline-block;margin-top:12px;color:var(--primary);font-weight
 .absbtn{font:inherit;font-size:.8rem;font-weight:600;color:var(--muted);background:none;border:0;padding:6px 2px;text-align:left;text-decoration:underline;cursor:pointer;min-height:36px}
 .ph.absent{border-style:solid;border-color:var(--line);cursor:default}
 .ph.absent .shot{color:var(--muted);font-weight:700}
+/* Couldn't do this one? (Sharon, 18 Dec): a room photo that couldn't be taken, with the reason. Goes to the office as a note. */
+.ph.cnd{border-style:solid;border-color:#e0b252;background:#fff8e6;cursor:default}
+.ph.cnd .shot{color:#7a5a00;font-weight:700;font-size:.85rem;padding:6px;text-align:center}
+#cndov{position:fixed;inset:0;z-index:60;background:rgba(11,37,69,.45);display:flex;align-items:flex-end;justify-content:center}
+#cndov[hidden]{display:none}
+.cndlink{display:none}
+#endphotos.cndmode .cndlink{display:block}
+.cndtog{display:block;margin-top:10px}
+#cndov .cndbox{background:#fff;width:100%;max-width:520px;border-radius:16px 16px 0 0;padding:16px 16px calc(16px + env(safe-area-inset-bottom,0px));box-sizing:border-box}
+#cndov label.cr{display:flex;gap:10px;align-items:center;padding:10px 0;font-size:1rem}
+#cndov textarea{width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:10px;padding:10px;font:inherit;min-height:70px;margin-top:6px}
+#cndov .cndbtns{display:grid;gap:8px;margin-top:12px}
 .ph .hint{display:block;font-weight:500;color:var(--muted);font-size:.78rem;margin-top:2px}
 .phnote{grid-column:1/-1;font-size:.82rem;color:var(--muted);margin:0}
 #camov{position:fixed;inset:0;z-index:1000;background:#000;display:flex;flex-direction:column}
@@ -734,7 +746,7 @@ window.PHH_CHECKLIST = {
   var SPRING_ID = /^[0-9a-f-]{36}$/i.test(params.get("spring") || "") ? params.get("spring") : "";
   var PICK = !!(API && !RES && !SPRING_ID && params.get("demo") !== "1");
   var FROM_LIST = params.get("from") === "list";
-  var state = { items:{}, photos:{}, cleaner:"", cleanerSel:"", startedAt:new Date().toISOString(), consumables:"", noBbq:false, rooms:null, roomsEdited:false, maint:[], absent:{}, extra:{ guests:"", guestsNote:"", gas:{}, slots:[], captions:{}, note:"", nextNote:"" } };
+  var state = { items:{}, photos:{}, cleaner:"", cleanerSel:"", startedAt:new Date().toISOString(), consumables:"", noBbq:false, rooms:null, roomsEdited:false, maint:[], absent:{}, cnd:{}, extra:{ guests:"", guestsNote:"", gas:{}, slots:[], captions:{}, note:"", nextNote:"" } };
   /* Office decisions for this property ("Not at this property"): {ph_oven:"confirmed"|"rejected"}, from /clean. */
   var officeAbsent = {};
   /* Batch 3: example photos {target: {url, note}} and linen for the next guests, from /clean. */
@@ -984,12 +996,12 @@ window.PHH_CHECKLIST = {
   function save(){
     var ph = {};
     Object.keys(state.photos).forEach(function(k){ var x = state.photos[k]; if(x.path) ph[k] = { path:x.path, stampedAt:x.stampedAt, takenAt:x.takenAt, oldPhoto:x.oldPhoto, label:x.label, loc:x.loc || null }; });
-    try{ localStorage.setItem(key, JSON.stringify({ items:state.items, cleaner:state.cleaner, cleanerSel:state.cleanerSel, startedAt:state.startedAt, consumables:state.consumables, noBbq:state.noBbq, rooms:state.rooms, roomsEdited:state.roomsEdited, maint:state.maint, absent:state.absent, extra:state.extra, photos: LIVE ? ph : {} })); }catch(e){}
+    try{ localStorage.setItem(key, JSON.stringify({ items:state.items, cleaner:state.cleaner, cleanerSel:state.cleanerSel, startedAt:state.startedAt, consumables:state.consumables, noBbq:state.noBbq, rooms:state.rooms, roomsEdited:state.roomsEdited, maint:state.maint, absent:state.absent, cnd:state.cnd, extra:state.extra, photos: LIVE ? ph : {} })); }catch(e){}
   }
   function load(){
     try{ var s = JSON.parse(localStorage.getItem(key) || "null");
       if(s){ state.items = s.items || {}; state.cleaner = s.cleaner || ""; state.cleanerSel = s.cleanerSel || ""; state.startedAt = s.startedAt || state.startedAt;
-        state.consumables = s.consumables || ""; state.noBbq = !!s.noBbq; state.rooms = s.rooms || null; state.roomsEdited = !!s.roomsEdited; state.photos = s.photos || {}; state.maint = Array.isArray(s.maint) ? s.maint : []; state.absent = (s.absent && typeof s.absent === "object") ? s.absent : {}; if(s.extra && typeof s.extra === "object") state.extra = Object.assign(state.extra, s.extra); }
+        state.consumables = s.consumables || ""; state.noBbq = !!s.noBbq; state.rooms = s.rooms || null; state.roomsEdited = !!s.roomsEdited; state.photos = s.photos || {}; state.maint = Array.isArray(s.maint) ? s.maint : []; state.absent = (s.absent && typeof s.absent === "object") ? s.absent : {}; state.cnd = (s.cnd && typeof s.cnd === "object") ? s.cnd : {}; if(s.extra && typeof s.extra === "object") state.extra = Object.assign(state.extra, s.extra); }
     }catch(e){}
   }
 
@@ -1024,7 +1036,47 @@ window.PHH_CHECKLIST = {
     });
     return out;
   }
-  function required(sl){ return sl.filter(function(s){ return !s.optional && !state.absent[s.key]; }); }
+  function required(sl){ var c = state.cnd || {}; return sl.filter(function(s){ return !s.optional && !state.absent[s.key] && !c[s.key]; }); }
+  /* Couldn't do this one? (Sharon, 18 Dec, Oceanside: owners arrived and shut their dog in a cleaned bedroom). One per room photo.
+     The reason and her words go to the office in the note (a housekeeper note, so it shows in Needs attention). Never counts
+     as "not at this property", never maintenance. */
+  var CND_REASONS = { noaccess:"Couldn't get in", occupied:"Owner or guest there", other:"Something else" };
+  function cndText(){
+    var c = state.cnd || {}, out = [];
+    slots().forEach(function(s){ var v = c[s.key]; if(v && !hasPhoto(s)) out.push(s.label + " (" + (CND_REASONS[v.reason] || "Something else") + (v.note ? ": " + v.note : "") + ")"); });
+    return out.length ? "Couldn't do: " + out.join("; ") + "." : "";
+  }
+  function openCnd(s){
+    var ov = $("cndov");
+    if(!ov){
+      ov = document.createElement("div"); ov.id = "cndov"; ov.setAttribute("role", "dialog"); ov.setAttribute("aria-modal", "true"); ov.setAttribute("aria-labelledby", "cndh");
+      ov.innerHTML = '<div class="cndbox"><p class="lbl2" id="cndh" style="margin:0 0 4px;font-weight:700"></p><p class="note" style="margin:0 0 6px">Tell the office what happened. You can still complete the clean.</p>' +
+        Object.keys(CND_REASONS).map(function(k){ return '<label class="cr"><input type="radio" name="cndr" value="' + k + '"> ' + CND_REASONS[k] + '</label>'; }).join("") +
+        '<label for="cndnote" class="lbl2" style="display:block;margin-top:6px">What happened?</label><textarea id="cndnote" maxlength="300" placeholder="For example: owners arrived and put their dog in this room. It is cleaned."></textarea>' +
+        '<p class="note" id="cndmsg" style="color:#b42318;margin:6px 0 0"></p>' +
+        '<div class="cndbtns"><button type="button" class="submit" id="cndsave">Save</button><button type="button" class="segbtn" id="cndphoto">Save and add a photo</button><button type="button" class="absbtn" id="cndcancel" style="text-align:center">Cancel</button></div></div>';
+      document.body.appendChild(ov);
+      ov.addEventListener("click", function(e){ if(e.target === ov) ov.hidden = true; });
+      $("cndcancel").addEventListener("click", function(){ ov.hidden = true; });
+      ov.addEventListener("input", function(){ $("cndmsg").textContent = ""; }); ov.addEventListener("change", function(){ $("cndmsg").textContent = ""; });
+      var go = function(withPhoto){
+        var s2 = ov._slot; if(!s2) return;
+        var r = (ov.querySelector('input[name="cndr"]:checked') || {}).value || "", t = $("cndnote").value.trim();
+        if(!r){ $("cndmsg").textContent = "Pick what happened."; return; }
+        if(!t){ $("cndmsg").textContent = "Add a few words for the office."; return; }
+        state.cnd = state.cnd || {}; state.cnd[s2.key] = { reason:r, note:t.slice(0, 300) };
+        save(); ov.hidden = true; renderPhotos(); update(); if(typeof updExtra === "function") updExtra();
+        if(withPhoto && window.phhQuickCam) window.phhQuickCam("Couldn't do: " + s2.label);
+      };
+      $("cndsave").addEventListener("click", function(){ go(false); });
+      $("cndphoto").addEventListener("click", function(){ go(true); });
+    }
+    ov._slot = s; $("cndh").textContent = "Couldn't do: " + s.label;
+    var cur = (state.cnd || {})[s.key] || {};
+    ov.querySelectorAll('input[name="cndr"]').forEach(function(i){ i.checked = i.value === cur.reason; });
+    $("cndnote").value = cur.note || ""; $("cndmsg").textContent = "";
+    ov.hidden = false;
+  }
   function hasPhoto(s){ var x = state.photos[s.key]; return !!(x && (x.path || x.blob)); }
   function cleanerName(){ return state.cleanerSel === "__other" ? String(state.cleaner || "").trim() : (state.cleanerSel || ""); }
 
@@ -1275,6 +1327,10 @@ window.PHH_CHECKLIST = {
         xw.appendChild(xb); xw.appendChild(xm); el.appendChild(xw);
       }
     });
+    /* Couldn't do this one? links stay hidden until this is tapped, so the photo grid stays as simple as before (Sharon, 30 Nov). */
+    var ct = document.createElement("button"); ct.type = "button"; ct.className = "absbtn cndtog"; ct.textContent = "Couldn't take one of these photos?";
+    ct.addEventListener("click", function(){ var on = !el.classList.contains("cndmode"); el.classList.toggle("cndmode", on); ct.textContent = on ? "Done" : "Couldn't take one of these photos?"; });
+    el.appendChild(ct);
     return el;
   }
 
@@ -1601,7 +1657,7 @@ window.PHH_CHECKLIST = {
     return {
       guestsOver: ex.guests === "yes", guestsNote: ex.guests === "yes" ? String(ex.guestsNote || "").trim() : "",
       gas: ["bbq","house"].filter(function(g){ return ex.gas[g]; }),
-      note: (String(ex.note || "").trim() + (ownSkipped().length ? (String(ex.note || "").trim() ? " " : "") + "Not at this property: " + ownSkipped().join(", ") + "." : "")).trim(), nextNote: String(ex.nextNote || "").trim(),
+      note: [String(ex.note || "").trim(), ownSkipped().length ? "Not at this property: " + ownSkipped().join(", ") + "." : "", cndText()].filter(Boolean).join(" ").slice(0, 1000), nextNote: String(ex.nextNote || "").trim(),
       photos: exSlots().filter(hasPhoto).map(function(s){ var x = state.photos[s.key]; return { id:s.key, caption:String((ex.captions || {})[s.key] || "").trim(), path:x.path, stampedAt:x.stampedAt }; })
     };
   }
@@ -1838,6 +1894,21 @@ window.PHH_CHECKLIST = {
         cell.appendChild(box); cell.appendChild(undo); ph.appendChild(cell);
         return;
       }
+      var cv = (state.cnd || {})[s.key];
+      if(cv && !(x && (x.path || x.blob))){
+        var cc = document.createElement("div"); cc.className = "phcell";
+        var cb2 = document.createElement("div"); cb2.className = "ph cnd"; cb2.dataset.id = s.key;
+        cb2.innerHTML = '<div class="shot"></div><div class="cap"></div>';
+        cb2.querySelector(".shot").textContent = "Couldn't do: " + (CND_REASONS[cv.reason] || "Something else");
+        capText(cb2.querySelector(".cap"), s);
+        var ch = document.createElement("p"); ch.className = "note"; ch.style.margin = "4px 0 0"; ch.textContent = "\u201c" + cv.note + "\u201d";
+        var ce = document.createElement("button"); ce.type = "button"; ce.className = "absbtn"; ce.textContent = "Change";
+        ce.addEventListener("click", function(){ openCnd(s); });
+        var cu = document.createElement("button"); cu.type = "button"; cu.className = "absbtn"; cu.textContent = "Undo, take the photo";
+        cu.addEventListener("click", function(){ delete state.cnd[s.key]; save(); renderPhotos(); update(); if(typeof updExtra === "function") updExtra(); });
+        cc.appendChild(cb2); cc.appendChild(ch); cc.appendChild(ce); cc.appendChild(cu); ph.appendChild(cc);
+        return;
+      }
       var d = photoTile(s, "Tap to take photo");
       if(s.key === "ph_bbq" && !(x && (x.path || x.blob))){
         var cb = document.createElement("div"); cb.className = "phcell";
@@ -1859,6 +1930,14 @@ window.PHH_CHECKLIST = {
         var exb = document.createElement("button"); exb.type = "button"; exb.className = "exlink"; exb.textContent = "See example";
         exb.addEventListener("click", function(){ showExample(REFS[s.key] ? s.key : base, s.label); });
         cel.appendChild(exb);
+      }
+      if(!s.optional && s.key !== "ph_keys" && !(x && (x.path || x.blob))){
+        var ccel = d.parentNode && d.parentNode.classList && d.parentNode.classList.contains("phcell") ? d.parentNode : null;
+        if(!ccel){ ccel = document.createElement("div"); ccel.className = "phcell"; ph.replaceChild(ccel, d); ccel.appendChild(d); }
+        var cl = document.createElement("button"); cl.type = "button"; cl.className = "absbtn cndlink"; cl.textContent = "Couldn't do this one?";
+        cl.setAttribute("aria-label", "Couldn't do this one: " + s.label);
+        cl.addEventListener("click", function(){ openCnd(s); });
+        ccel.appendChild(cl);
       }
       if(s.key === "ph_keys" && LIVE){ var ln = document.createElement("p"); ln.className = "phnote"; ln.textContent = "Location is added to the keys photo as proof of arrival."; ph.appendChild(ln); }
     });

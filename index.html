@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="phh-build" content="20261218065942"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<html lang="en"><head><meta charset="utf-8"><meta name="phh-build" content="20261220214306"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#ffffff">
@@ -199,6 +199,7 @@ li.na .nabtn{color:var(--ink);background:var(--offset)}
 .clist .cg{display:block;font-size:.85rem;color:var(--muted);margin-top:2px}
 /* 14 Dec (Belinda): back to backs stand out in Coming up, yellow like the cleans list, and the calendar day shows a "B2B" tag. */
 .clist li.cb2b{background:#fff6d6;border-radius:10px;padding-left:8px;padding-right:8px}
+.clist .cowner{display:inline-block;margin-top:4px;font-size:.8rem;font-weight:800;color:#8a3b00;background:#ffe3cc;border-radius:6px;padding:2px 8px}
 .clist .cb2bt{display:block;font-size:.85rem;font-weight:700;color:#7a5a00;margin-top:2px}
 .cday .db{display:block;font-size:.6rem;font-weight:800;color:#7a5a00;background:#fff1bf;border-radius:6px;margin:2px 4px 0;line-height:1.4}
 .spphotos{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px;margin-top:10px}
@@ -529,6 +530,9 @@ input,textarea,select{font-size:19px}
       <p class="trow warn" id="hhtriple" hidden></p>
       <p class="trow warn" id="hhb2b" hidden></p>
       <p class="trow" id="hhnext" hidden></p>
+      <p class="trow warn" id="hhowner" hidden></p>
+      <p class="trow" id="hhnextwho" hidden></p>
+      <p class="trow" id="hhstay" hidden></p>
       <p class="trow" id="hhguests" hidden></p>
       <p class="trow deadline">Complete by 3pm</p>
       <p class="trow note" id="hhnote" hidden></p>
@@ -1175,6 +1179,35 @@ window.PHH_CHECKLIST = {
         } else if(j.backToBack){ $("hhb2b").textContent = "Back to back: next guests arrive today"; $("hhb2b").hidden = false; }
         if(j.hkNote){ $("hhnote").textContent = "PHH note: " + j.hkNote; $("hhnote").hidden = false; }
       }).catch(function(){});
+    nextStay(code);
+  }
+  /* Who's next (Sharon, 21 Dec): the next guests' name, numbers and nights, an owner flag, and how long the guests being cleaned
+     after stayed. rpc qa_next_stay (same access as entry codes), from qa_stay_info (HomHero booking dates and type, daily sync). */
+  function nextStay(code){
+    var nights = function(n){ return n == null ? "" : n + (n === 1 ? " night" : " nights"); };
+    var paint = function(j){
+      if(!j || j.locked) return;
+      var t = j["this"] || {}, n = j.next;
+      if(t.nights != null || t.kind){ $("hhstay").textContent = (t.kind === "owner" ? "The owners stayed " : t.kind === "owner_guest" ? "The owner's guests stayed " : "These guests stayed ") + (t.nights != null ? nights(t.nights) : "here") + "."; $("hhstay").hidden = false; }
+      if(!n) return;
+      if(n.kind === "owner"){ $("hhowner").textContent = "Owners staying next"; $("hhowner").hidden = false; }
+      else if(n.kind === "owner_guest"){ $("hhowner").textContent = "The owner's guests are staying next"; $("hhowner").hidden = false; }
+      var who = [];
+      if(n.name && n.kind !== "owner") who.push(n.name);
+      var g = [];
+      if(n.adults) g.push(n.adults + (n.adults === 1 ? " adult" : " adults"));
+      if(n.children) g.push(n.children + (n.children === 1 ? " child" : " children"));
+      if(n.infants) g.push(n.infants + (n.infants === 1 ? " infant" : " infants"));
+      if(n.pets) g.push("with a pet");
+      if(g.length) who.push(g.join(", "));
+      if(n.nights != null) who.push(nights(n.nights));
+      if(who.length){ $("hhnextwho").textContent = "Next: " + who.join(", "); $("hhnextwho").hidden = false; }
+    };
+    fetch("https://rxhpnowszmetjxbwylil" + ".supabase.co/rest/v1/rpc/qa_next_stay", { method:"POST",
+      headers:{ "content-type":"application/json", "apikey":"sb_publishable_JaFEZTFufkk0hrminCZdXQ_fQFJ0kLb" }, body: JSON.stringify({ p_code: code, p_res: String(RES) }) })
+      .then(function(r){ return r.ok ? r.json() : null; })
+      .then(function(j){ if(j && !j.locked){ try{ localStorage.setItem("phh-cc-next-" + RES, JSON.stringify({ at: Date.now(), j: j })); }catch(x){} } paint(j); })
+      .catch(function(){ try{ var c = JSON.parse(localStorage.getItem("phh-cc-next-" + RES) || "null"); if(c && Date.now() - c.at < 3 * 86400000) paint(c.j); }catch(x){} });
   }
 
   function render(){
@@ -2519,7 +2552,9 @@ window.PHH_CHECKLIST = {
               /* Booked guests (Bec, 9 Nov; adults and kids, Angus 12 Nov): "2 adults, 3 kids, with a pet", as booked now. */
               var gt = window.phhGuestBits ? window.phhGuestBits(c.adults, c.children, c.infants, c.pets) : "";
               if(gt) bits.push(gt);
+              if(c.nights != null) bits.push(c.nights + (c.nights === 1 ? " night" : " nights"));
               if(bits.length){ var m = document.createElement("span"); m.className = "cg"; m.textContent = bits.join(", "); li.appendChild(m); }
+              if(c.nextKind === "owner" || c.nextKind === "owner_guest"){ var ow = document.createElement("span"); ow.className = "cowner"; ow.textContent = c.nextKind === "owner" ? "Owners staying next" + (c.nextNights != null ? " (" + c.nextNights + (c.nextNights === 1 ? " night)" : " nights)") : "") : "The owner's guests are next"; li.appendChild(ow); }
               if(c.b2b){ li.classList.add("cb2b"); var bt = document.createElement("span"); bt.className = "cb2bt"; bt.textContent = "Back to back: next guests arrive the same day"; li.appendChild(bt); }
               list.appendChild(li); });
           }

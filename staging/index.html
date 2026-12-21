@@ -7,7 +7,7 @@
   var f = location.pathname.replace(/^\/checkcleaning-staging\/?/, "") || "index.html";
   location.replace("https://analysis-maker" + ".github.io/phh-clean-check/staging/" + f + location.search + location.hash); } }catch(e){} })();
 </script>
-<meta name="phh-build" content="20261221081814"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="phh-build" content="20261221212127"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#ffffff">
@@ -1601,8 +1601,10 @@ window.PHH_CHECKLIST = {
     el.hidden = true;
     el.innerHTML = '<div class="anyq" style="margin-top:0"><p class="lbl2" id="gu_q">More guests stayed than were booked?</p><div class="seg"><button type="button" class="segbtn" id="gu_no">No</button><button type="button" class="segbtn" id="gu_yes">Yes</button></div>' +
       '<div id="gu_more" hidden><input type="text" id="gu_note" maxlength="300" placeholder="What did you see? For example: 4 beds used, booked for 2">' +
-      '<p class="note">Take a photo of the extra beds or towels now, before you clean.</p><div class="photos" id="guphotos"></div>' +
-      '<button type="button" class="segbtn addissue" id="guadd">+ Add a photo</button></div></div>';
+      '<p class="note">Take a photo of the extra beds or towels now, before you clean. A photo is needed to complete the clean.</p><div class="photos" id="guphotos"></div>' +
+      '<button type="button" class="segbtn addissue" id="guadd">+ Add a photo</button>' +
+      '<button type="button" class="keylink" id="gunoph">Already cleaned up? Can\'t take a photo</button>' +
+      '<p class="note" id="gunophmsg" hidden>No photo: the office will see that the extra beds or towels were already cleaned up. <button type="button" class="keylink" id="gunophundo">Undo</button></p></div></div>';
     var kl = document.createElement("div"); kl.id = "keylinkwrap";
     kl.innerHTML = '<button type="button" class="keylink" id="keybtn">Guest keys missing?</button>' +
       '<div class="alertbox" id="keybox" hidden style="margin-top:8px"><p class="note" style="margin:0">Tell the office now so they can contact the guests.</p>' +
@@ -1619,6 +1621,9 @@ window.PHH_CHECKLIST = {
         setTimeout(function(){ var g = $("gu_note"); if(g) try{ g.focus({ preventScroll:true }); }catch(x){} }, 400); });
     }
     el.querySelector("#gu_note").addEventListener("input", function(){ state.extra.guestsNote = this.value; save(); });
+    /* 22 Dec (Summer): extra guests needs a photo to complete. Escape when the beds or towels were already cleaned up; the office is told. */
+    el.querySelector("#gunoph").addEventListener("click", function(){ state.extra.guNoPhoto = true; save(); updExtra(); update(); });
+    el.querySelector("#gunophundo").addEventListener("click", function(){ state.extra.guNoPhoto = false; save(); updExtra(); update(); });
     kl.querySelector("#keybtn").addEventListener("click", function(){ var b = $("keybox"); b.hidden = !b.hidden; });
     wirePhoto(kl.querySelector("#keyph"), kl.querySelector("#keyfile"), kl.querySelector("#keyimg"), "key");
     kl.querySelector("#keysend").addEventListener("click", function(){
@@ -1681,6 +1686,7 @@ window.PHH_CHECKLIST = {
     $("gu_no").setAttribute("aria-pressed", ex.guests === "no" ? "true" : "false");
     $("gu_yes").setAttribute("aria-pressed", ex.guests === "yes" ? "true" : "false");
     $("gu_more").hidden = ex.guests !== "yes"; $("gu_note").value = ex.guestsNote || "";
+    if($("gunoph")){ var guHas = guPhotoCount() > 0; $("gunoph").hidden = guHas || !!ex.guNoPhoto; $("gunophmsg").hidden = guHas || !ex.guNoPhoto; }
     /* Sharon, 3 Nov: the guest check stays pinned in the bottom bar until it is answered, then disappears. */
     if($("gnag")) $("gnag").hidden = !!ex.guests;
     if($("arrive")) $("arrive").hidden = !ex.guests; /* 30 Nov: details box only once the guest question is answered */
@@ -1693,10 +1699,12 @@ window.PHH_CHECKLIST = {
     $("guadd").disabled = full; $("guadd").textContent = full ? "Up to " + MAX_EXTRA + " extra photos" : ((ex.guSlots || []).length ? "+ Add another photo" : "+ Add a photo");
     $("exadd").disabled = full; $("exadd").textContent = full ? "Up to " + MAX_EXTRA + " extra photos" : ((ex.slots || []).length ? "+ Add another extra photo" : "+ Add an extra photo");
   }
+  function guPhotoCount(){ var ex = state.extra || {}; return (ex.guSlots || []).filter(function(n){ return hasPhoto({ key:"ex" + n }); }).length; }
+  function guTodo(){ var ex = state.extra || {}; return ex.guests === "yes" && !ex.guNoPhoto && guPhotoCount() === 0; }
   function extraPayload(){
     var ex = state.extra;
     return {
-      guestsOver: ex.guests === "yes", guestsNote: ex.guests === "yes" ? String(ex.guestsNote || "").trim() : "",
+      guestsOver: ex.guests === "yes", guestsNote: ex.guests === "yes" ? (String(ex.guestsNote || "").trim() + (ex.guNoPhoto && !guPhotoCount() ? (String(ex.guestsNote || "").trim() ? " " : "") + "(No photo: already cleaned up.)" : "")).trim() : "",
       gas: ["bbq","house"].filter(function(g){ return ex.gas[g]; }),
       note: [String(ex.note || "").trim(), ownSkipped().length ? "Not at this property: " + ownSkipped().join(", ") + "." : "", cndText()].filter(Boolean).join(" ").slice(0, 1000), nextNote: String(ex.nextNote || "").trim(),
       photos: exSlots().filter(hasPhoto).map(function(s){ var x = state.photos[s.key]; return { id:s.key, caption:String((ex.captions || {})[s.key] || "").trim(), path:x.path, stampedAt:x.stampedAt }; })
@@ -2299,7 +2307,9 @@ window.PHH_CHECKLIST = {
     $("counttxt").textContent = done + " of " + items.length + " ticked";
     $("phototxt").textContent = pc + " of " + req.length + " photos";
     var name = cleanerName();
-    var ready = done === items.length && state.consumables && pc === req.length && name.length > 1 && !mt;
+    var gt = guTodo();
+    if($("gunoph")){ var guHas2 = guPhotoCount() > 0; $("gunoph").hidden = guHas2 || !!(state.extra || {}).guNoPhoto; $("gunophmsg").hidden = guHas2 || !(state.extra || {}).guNoPhoto; }
+    var ready = done === items.length && state.consumables && pc === req.length && name.length > 1 && !mt && !gt;
     var sbt = $("submit"); sbt.classList.toggle("notready", !ready); sbt.setAttribute("aria-disabled", ready ? "false" : "true");
     if(!sbt.dataset.busy) sbt.disabled = false;
     var left = items.length - done, lp = req.length - pc, bits = [];
@@ -2308,6 +2318,7 @@ window.PHH_CHECKLIST = {
     if(lp) bits.push(lp + " photo" + (lp>1?"s":""));
     if(!state.consumables) bits.push("consumables");
     if(mt) bits.push(mt > 1 ? mt + " maintenance notes" : "maintenance note");
+    if(gt) bits.push("extra guests photo");
     var unsent = LIVE ? Object.keys(state.photos).filter(function(k){ var x = state.photos[k]; return x && !x.path; }).length : 0;
     $("footmsg").classList.add("short");
     $("footmsg").textContent = (bits.length ? "Left: " + bits.join(", ") + "." : "All done. Tap Complete clean.") +
@@ -2464,6 +2475,7 @@ window.PHH_CHECKLIST = {
     if(!t){ var s0 = required(slots()).filter(function(s){ return !hasPhoto(s); })[0]; if(s0) t = document.querySelector('.ph[data-id="' + s0.key + '"]'); }
     if(!t && !state.consumables){ var cy = $("con_yes"); if(cy) t = cy.closest(".seg") || cy; }
     if(!t){ var m0 = state.maint.filter(function(m){ return String(m.text || "").trim().length < 3; })[0]; if(m0) t = document.querySelector('.issue[data-slot="' + m0.slot + '"] textarea'); }
+    if(!t && guTodo()) t = $("guadd");
     if(!t) return;
     try{ t.scrollIntoView({ block: "center", behavior: "smooth" }); }catch(x){ t.scrollIntoView(); }
     t.classList.add("needs"); setTimeout(function(){ t.classList.remove("needs"); }, 2500);

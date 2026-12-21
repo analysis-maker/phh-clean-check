@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="phh-build" content="20261220214306"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<html lang="en"><head><meta charset="utf-8"><meta name="phh-build" content="20261221033155"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#ffffff">
@@ -870,7 +870,13 @@ window.PHH_CHECKLIST = {
     var m = (err && err.message) || "";
     return !!(err && err.server && /did not upload|still needed|Not found|Error 404/i.test(m));
   }
-  function finishLocal(e){
+  /* Sent cleans always show as Done (Bec, 21 Dec): with no signal the list comes from the copy saved on the phone earlier in the
+     day, which can be from before the check was sent. The phone remembers what it sent for 3 days. */
+  var SENT_KEY = "phh-cc-sent";
+  function sentMap(){ try{ var m = JSON.parse(localStorage.getItem(SENT_KEY) || "{}"); return (m && typeof m === "object") ? m : {}; }catch(x){ return {}; } }
+  function markCleanSent(res){ try{ var m = sentMap(), now = Date.now(); Object.keys(m).forEach(function(k){ if(now - m[k] > 3 * 86400000) delete m[k]; }); m[String(res)] = now; localStorage.setItem(SENT_KEY, JSON.stringify(m)); }catch(x){} }
+  function finishLocal(e, notSent){
+    if(!notSent) markCleanSent(e.res);
     var o = outbox(); delete o[e.res]; setOutbox(o);
     try{ localStorage.removeItem("phh-clean-v12-" + e.res); localStorage.removeItem("phh-clean-v12-" + e.res + "-clean"); }catch(x){}
     photosDrop(e.res).catch(function(){});
@@ -2651,7 +2657,9 @@ window.PHH_CHECKLIST = {
     }
     function show(list){
       var ul = $("picklist"); ul.innerHTML = "";
+      var sent = sentMap();
       list.forEach(function(c){
+        if(c && c.res && !c.submitted && sent[String(c.res)]) c.submitted = true;
         var li = document.createElement("li"); li.className = "item" + (c.submitted ? " done" : "");
         var b = document.createElement("button"); b.type = "button"; b.className = "tick pickrow"; b.setAttribute("data-res", c.res || "");
         b.innerHTML = '<span class="txt"></span><span class="chev" aria-hidden="true">&rsaquo;</span>';

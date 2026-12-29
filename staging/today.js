@@ -145,8 +145,9 @@
       toastEl.hidden = false; clearTimeout(toast._t); toast._t = setTimeout(function(){ if(toastEl) toastEl.hidden = true; }, 12000); }
 
     function copyText(text, ta){
-      if(navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text).then(function(){ return true; }, function(){ return legacy(); });
-      return Promise.resolve(legacy());
+      var ok0 = legacy();
+      if(navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text).then(function(){ return true; }, function(){ return ok0; });
+      return Promise.resolve(ok0);
       function legacy(){ try { ta.focus(); ta.select(); return document.execCommand("copy"); } catch(e){ return false; } }
     }
     function msgBox(m){
@@ -156,13 +157,15 @@
       var r = el("div", "r");
       var go1 = el("button", "td-btn", m.slack ? "Copy and open Slack" : "Copy message"); go1.type = "button"; r.appendChild(go1);
       var go2 = null; if(m.slack){ go2 = el("button", "td-btn ghost", "Copy only"); go2.type = "button"; r.appendChild(go2); }
-      r.appendChild(el("span", "n", m.slack ? "Opens their Slack profile: tap Message, paste and send." : "Not on our Slack. Paste it into a text or email."));
+      r.appendChild(el("span", "n", m.slack ? "Copies the message and opens a Slack message to them: paste (Cmd+V on a Mac) and send." : "Not on our Slack. Paste it into a text or email."));
       box.appendChild(r); wrap.appendChild(box);
       b.addEventListener("click", function(){ box.hidden = !box.hidden; if(!box.hidden) ta.focus(); });
       function done(openSlack){
         var text = ta.value.trim(); if(!text) return;
-        var win = openSlack ? window.open("https://profhh.slack.com/team/" + encodeURIComponent(m.slack), "_blank") : null; if(win) try { win.opener = null; } catch(e){}
-        copyText(text, ta).then(function(ok){
+        /* 30 Dec (Bella, MacBook): copy before opening Slack (the new window takes focus and the copy failed), and open a direct message, not the profile. */
+        var cp = copyText(text, ta);
+        var win = openSlack ? window.open("https://profhh.slack.com/app_redirect?channel=" + encodeURIComponent(m.slack), "_blank") : null; if(win) try { win.opener = null; } catch(e){}
+        cp.then(function(ok){
           post("nudge", { cleanerId: m.cleanerId, res: m.res, action: openSlack ? "slack" : "copied", text: text }).catch(function(){});
           r.innerHTML = ""; r.appendChild(el("span", "ok", (ok ? "Copied. " : "Select the text and copy it. ") + (openSlack ? (win ? "Paste it into their Slack message and send." : "Open Slack and paste it to " + m.first + ".") : "Paste it into a text or email to " + m.first + ".")));
           b.textContent = "Message drafted for " + m.first; b.disabled = true;

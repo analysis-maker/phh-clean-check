@@ -16,6 +16,7 @@
 //   POST /noclean {code, id, decision:"approve"|"decline", note?} -> {ok, status, res}   (14 Dec, Summer: "No clean needed" requests)
 // noclean items (14 Dec, staging): a housekeeper asked "No clean needed?" with a reason (qa_noclean_requests). Pending ones are red;
 //   while pending or approved, that clean is not shown as a missed check. Test requests (TEST- bookings / testers) show on staging only.
+// 30 Dec (staging, Bella): extra guests (with a photo) and housekeeper notes count as handled once the CST inbox email has gone (qa_alerts).
 // Items: ai (AI review not "to standard"), note (housekeeper's note to the office), guests (more guests than booked), missed
 // (done in HomHero with no clean check, housekeeper live on Clean Check). TEST- bookings, testers and owner cleans never show.
 import { createClient } from "jsr:@supabase/supabase-js@2";
@@ -191,7 +192,8 @@ Deno.serve(async (req) => {
     if (a && String(a.verdict ?? "") !== "to_standard") { const k = card(String(s.res), base); k.keys.push("ai:" + s.id); k.kinds.push("ai"); k.ai = a; }
     const note = String(ex.note ?? "").trim();
     if (note) { const k = card(String(s.res), base); k.keys.push("note:" + s.res); k.kinds.push("note"); k.note = note.slice(0, 1200); }
-    if (ex.guestsOver) { const k = card(String(s.res), base); k.keys.push("guests:" + s.res); k.kinds.push("guests"); k.guestsNote = String(ex.guestsNote ?? "").slice(0, 600); }
+    if (ex.guestsOver) { const k = card(String(s.res), base); k.keys.push("guests:" + s.res); k.kinds.push("guests"); k.guestsNote = String(ex.guestsNote ?? "").slice(0, 600);
+      k.guestsPhotos = (Array.isArray(ex.photos) ? ex.photos : []).filter((p: any) => /extra guests|bed|towel/i.test(String(p.caption ?? ""))).length; }
     // Context: the housekeeper's note sits on the AI card even when the note itself isn't new (e.g. "beds done tomorrow am").
   }
 
@@ -231,6 +233,18 @@ Deno.serve(async (req) => {
   for (const p of postRows) if (p.handled_at) hOf.set(p.key, { by: p.handled_by, at: p.handled_at, note: p.handled_note });
   for (const d of doneRows) hOf.set(d.key, { by: d.handled_by, at: d.handled_at, note: d.note });
   for (const [k2, v2] of ncHandled) hOf.set(k2, v2);
+  // 30 Dec (Bella, 23 Dec catch-up): extra guests and housekeeper notes already reach the CST inbox by themselves
+  // (n8n "Office Notes to CST", qa_alerts guests_over / office_note, Help Scout tag clean-check-note). Once that has gone, those parts
+  // count as handled ("Sent to CST automatically"), so nobody has to tap Send to CST. Extra guests with no photo stay for the office
+  // (CST can't act without one: a conversation with the housekeeper).
+  const autoRows = await inList("qa_alerts", "res, kind, sent_at", "res", [...cards.keys()], (q) => q.in("kind", ["guests_over", "office_note"]).eq("test", false).not("sent_at", "is", null));
+  for (const r of autoRows) {
+    const c: any = cards.get(String(r.res)); if (!c) continue;
+    const key = (r.kind === "guests_over" ? "guests:" : "note:") + r.res;
+    if (!c.keys.includes(key) || hOf.has(key)) continue;
+    if (r.kind === "guests_over" && !(c.guestsPhotos > 0)) continue;
+    hOf.set(key, { by: "Sent to CST automatically", at: r.sent_at, note: "In the CST inbox (Help Scout, tag clean-check-note)" });
+  }
   const slackKeys = new Set(postRows.filter((p: any) => p.posted_at).map((p: any) => p.key));
 
   // With CST / Waiting on housekeeper (staging): parked until reopen_at, then back in the list as "reopened".
@@ -267,7 +281,7 @@ Deno.serve(async (req) => {
     const flags = (k.ai && Array.isArray(k.ai.flags) ? k.ai.flags : []).slice().sort((a: any, b: any) => (rank[a.severity] ?? 2) - (rank[b.severity] ?? 2));
     const out: any = {
       res: k.res, keys: k.keys, kinds: k.kinds, submissionId: k.submissionId, property: k.property, cleanDate: k.cleanDate, housekeeper: k.housekeeper,
-      at: k.at, prio: k.prio, slack: k.slack, state: k.state ?? null, parked: !!k.parked, handled: k.handled, note: k.note ?? null, guestsNote: k.guestsNote ?? null, missedAt: k.missedAt ?? null, noclean: k.noclean ?? null,
+      at: k.at, prio: k.prio, slack: k.slack, state: k.state ?? null, parked: !!k.parked, handled: k.handled, note: k.note ?? null, guestsNote: k.guestsNote ?? null, guestsPhotos: k.guestsPhotos ?? null, missedAt: k.missedAt ?? null, noclean: k.noclean ?? null,
       portalUrl: /^\d{1,12}$/.test(k.res) ? `https://cleaner.homhero.com.au/app/cleans/${k.res}?departure=1` : null,
     };
     if (k.ai) {

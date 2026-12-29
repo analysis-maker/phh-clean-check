@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en-AU"><head><meta charset="utf-8"><meta name="phh-build" content="20261222064256"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<html lang="en-AU"><head><meta charset="utf-8"><meta name="phh-build" content="20261229210936"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <meta name="referrer" content="no-referrer">
 <link rel="manifest" href="manifest.webmanifest">
@@ -674,8 +674,9 @@ html,body{overflow-x:clip}
       toastEl.hidden = false; clearTimeout(toast._t); toast._t = setTimeout(function(){ if(toastEl) toastEl.hidden = true; }, 12000); }
 
     function copyText(text, ta){
-      if(navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text).then(function(){ return true; }, function(){ return legacy(); });
-      return Promise.resolve(legacy());
+      var ok0 = legacy();
+      if(navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text).then(function(){ return true; }, function(){ return ok0; });
+      return Promise.resolve(ok0);
       function legacy(){ try { ta.focus(); ta.select(); return document.execCommand("copy"); } catch(e){ return false; } }
     }
     function msgBox(m){
@@ -685,13 +686,15 @@ html,body{overflow-x:clip}
       var r = el("div", "r");
       var go1 = el("button", "td-btn", m.slack ? "Copy and open Slack" : "Copy message"); go1.type = "button"; r.appendChild(go1);
       var go2 = null; if(m.slack){ go2 = el("button", "td-btn ghost", "Copy only"); go2.type = "button"; r.appendChild(go2); }
-      var note = el("span", "n", m.slack ? "Opens their Slack profile: tap Message, paste and send." : "Not on our Slack. Paste it into a text or email."); r.appendChild(note);
+      var note = el("span", "n", m.slack ? "Copies the message and opens a Slack message to them: paste (Cmd+V on a Mac) and send." : "Not on our Slack. Paste it into a text or email."); r.appendChild(note);
       box.appendChild(r); wrap.appendChild(box);
       b.addEventListener("click", function(){ box.hidden = !box.hidden; if(!box.hidden) ta.focus(); });
       function done(openSlack){
         var text = ta.value.trim(); if(!text) return;
-        var win = openSlack ? window.open("https://profhh.slack.com/team/" + encodeURIComponent(m.slack), "_blank") : null; if(win) try { win.opener = null; } catch(e){}
-        copyText(text, ta).then(function(ok){
+        /* 30 Dec (Bella, MacBook): copy before opening Slack (the new window takes focus and the copy failed), and open a direct message, not the profile. */
+        var cp = copyText(text, ta);
+        var win = openSlack ? window.open("https://profhh.slack.com/app_redirect?channel=" + encodeURIComponent(m.slack), "_blank") : null; if(win) try { win.opener = null; } catch(e){}
+        cp.then(function(ok){
           post("nudge", { cleanerId: m.cleanerId, res: m.res, action: openSlack ? "slack" : "copied", text: text }).catch(function(){});
           r.innerHTML = ""; r.appendChild(el("span", "ok", (ok ? "Copied. " : "Select the text and copy it. ") + (openSlack ? (win ? "Paste it into their Slack message and send." : "Open Slack and paste it to " + m.first + ".") : "Paste it into a text or email to " + m.first + ".")));
           b.textContent = "Message drafted for " + m.first; b.disabled = true;
@@ -1007,6 +1010,7 @@ html,body{overflow-x:clip}
       <h2>Inspections</h2>
       <div class="row">
         <select id="inDays" aria-label="Period"><option value="30">Last 30 days</option><option value="60" selected>Last 60 days</option><option value="180">Last 180 days</option><option value="365">Last year</option></select>
+        <label class="hint" style="margin:0;display:flex;gap:6px;align-items:center"><input type="checkbox" id="inShowAppr"> Show approved</label>
         <a class="btn" href="inspect.html" id="inStart">Start an inspection</a>
       </div>
     </div>
@@ -2970,7 +2974,7 @@ html,body{overflow-x:clip}
 
   /* ---------- Batch 4 (8 Nov 2026): office tools. office-api b4-* routes. Nothing here contacts HomHero or anyone.
      Extra visits are records for the office: who does them and how they are paid is Craig's call. ---------- */
-  var B4 = { insp: null, inspOpen: {}, inspDays: "60", vac: null, mid: null, sched: null, schedJob: "", schedQ: "", schedDue: false, form: {} };
+  var B4 = { insp: null, inspOpen: {}, inspDays: "60", inspAppr: {}, inspShowAppr: false, vac: null, mid: null, sched: null, schedJob: "", schedQ: "", schedDue: false, form: {} };
   function b4Day(d){ return d ? new Date(String(d).slice(0, 10) + "T12:00:00Z").toLocaleDateString("en-AU", { timeZone:"UTC", weekday:"short", day:"numeric", month:"short" }) : ""; }
   function b4Days(a, b){ return Math.round((Date.parse(b + "T12:00:00Z") - Date.parse(a + "T12:00:00Z")) / 86400000); }
   function b4Copy(text, btn){
@@ -3033,17 +3037,30 @@ html,body{overflow-x:clip}
   }
 
   /* Items 11 and 13: inspections. Results are office only (housekeepers never see them). */
+  /* 30 Dec (Bella, 23 Dec catch-up): approve a "Needs attention" inspection so it leaves the list (Show approved brings it back).
+     Rpc qa_insp_approve_office (list / approve / undo), table qa_insp_approvals. */
+  function inspAppr(action, id, note){
+    var code = ""; try{ code = localStorage.getItem("phh-staff-code") || ""; }catch(e){}
+    return fetch("https://rxhpnowszmetjxbwylil" + ".supabase.co/rest/v1/rpc/qa_insp_approve_office", { method:"POST", headers:{ "content-type":"application/json", "apikey":"sb_publishable_JaFEZTFufkk0hrminCZdXQ_fQFJ0kLb" },
+      body: JSON.stringify({ p_code: code, p_action: action, p_id: id || null, p_note: note || null }) })
+      .then(function(r){ return r.json(); }).then(function(j){ if(j && j.error) throw new Error(j.error); if(j && j.message && j.code) throw new Error("Could not do that. Try again.");
+        var m = {}; (j.items || []).forEach(function(a){ m[a.id] = a; }); B4.inspAppr = m; return j; });
+  }
   function inspLoad(){
     $("inMsg").className = "msg"; $("inMsg").textContent = "Loading...";
-    return post("b4-insp-list", { days: +B4.inspDays, includeTest: true }).then(function(j){ B4.insp = j.rows || []; inspRender(); })
+    return Promise.all([post("b4-insp-list", { days: +B4.inspDays, includeTest: true }), inspAppr("list").catch(function(){ return null; })]).then(function(r){ B4.insp = r[0].rows || []; inspRender(); })
       .catch(function(e){ $("inMsg").className = "msg err"; $("inMsg").textContent = e.message; });
   }
   function inspRender(){
     var tb = $("inRows"); tb.innerHTML = "";
-    var rows = B4.insp || [];
+    var all = B4.insp || [];
+    var rows = all.filter(function(r){ return B4.inspShowAppr || !B4.inspAppr[r.id]; });
+    var hiddenN = all.length - rows.length;
     rows.forEach(function(r){
       var tr = el("tr", "r"); tr.tabIndex = 0; tr.setAttribute("aria-expanded", String(!!B4.inspOpen[r.id]));
-      var st = el("td", "st"); st.appendChild(el("div", "stc " + (r.status === "submitted" ? (r.issues ? "st-waiting" : "st-checked") : "st-prog"), r.status === "submitted" ? (r.issues ? "Needs attention" : "All OK") : "In progress")); tr.appendChild(st);
+      var ap = B4.inspAppr[r.id];
+      var st = el("td", "st"); st.appendChild(el("div", "stc " + (ap ? "st-checked" : r.status === "submitted" ? (r.issues ? "st-waiting" : "st-checked") : "st-prog"), ap ? "Approved" : r.status === "submitted" ? (r.issues ? "Needs attention" : "All OK") : "In progress"));
+      if(ap) st.appendChild(el("div", "sub", "by " + String(ap.by || "").split(" ")[0])); tr.appendChild(st);
       var c = function(label, v, cls){ var td = el("td", cls || "", v); td.setAttribute("data-l", label); tr.appendChild(td); return td; };
       c("Date", b4Day(r.submittedAt || r.startedAt), "nowrap");
       var pc = c("Property", "", "col-prop"); pc.appendChild(propLink(r.propertyId, r.property)); if(r.test) pc.appendChild(el("span", "sub", " (test)"));
@@ -3057,7 +3074,7 @@ html,body{overflow-x:clip}
       if(B4.inspOpen[r.id]){ var d = el("tr", "d"), td = el("td"); td.colSpan = 7; d.appendChild(td); tb.appendChild(d); inspDetail(r, td); }
     });
     $("inWrap").hidden = !rows.length;
-    $("inMsg").className = "msg"; $("inMsg").textContent = rows.length ? "" : "No inspections in this period yet.";
+    $("inMsg").className = "msg"; $("inMsg").textContent = (rows.length ? "" : (hiddenN ? "Nothing left to look at." : "No inspections in this period yet.")) + (hiddenN ? " " + hiddenN + " approved inspection" + (hiddenN > 1 ? "s" : "") + " hidden (tick Show approved to see " + (hiddenN > 1 ? "them" : "it") + ")." : "");
   }
   function inspDetail(r, host){
     host.appendChild(el("p", "msg", "Loading..."));
@@ -3088,11 +3105,29 @@ html,body{overflow-x:clip}
       add("Office notes", x.notes); add("Note for the owner", x.ownerNote);
       right.appendChild(kv);
       if(x.status === "open"){ var a2 = el("a", "btn ghost small", "Open the inspection"); a2.href = "inspect.html?id=" + encodeURIComponent(x.id); right.appendChild(el("div", "actions")).appendChild(a2); }
+      if(x.status !== "open"){
+        var apb = el("div", "actions"), ap = B4.inspAppr[x.id], am = el("span", "msg"); am.style.margin = "0";
+        if(ap){
+          apb.appendChild(el("span", "sub", "Approved by " + ap.by + ", " + b4Day(ap.at) + (ap.note ? ": " + ap.note : "") + ". "));
+          var ub = el("button", "btn ghost small", "Undo approve"); ub.type = "button";
+          ub.addEventListener("click", function(ev){ ev.stopPropagation(); ub.disabled = true; inspAppr("undo", x.id).then(function(){ inspRender(); }).catch(function(e2){ ub.disabled = false; am.className = "msg err"; am.textContent = e2.message; }); });
+          apb.appendChild(ub);
+        } else {
+          var an = el("input"); an.type = "text"; an.maxLength = 500; an.placeholder = "Note (optional), e.g. owner told, jobs raised"; an.setAttribute("aria-label", "Approval note"); an.style.minWidth = "16rem";
+          an.addEventListener("click", function(ev){ ev.stopPropagation(); });
+          var abt = el("button", "btn small", "Approve"); abt.type = "button"; abt.title = "Done with this inspection: it leaves the list. Tick Show approved to see it again.";
+          abt.addEventListener("click", function(ev){ ev.stopPropagation(); abt.disabled = true; am.className = "msg"; am.textContent = "Saving...";
+            inspAppr("approve", x.id, an.value).then(function(){ B4.inspOpen[x.id] = false; inspRender(); }).catch(function(e2){ abt.disabled = false; am.className = "msg err"; am.textContent = e2.message; }); });
+          apb.appendChild(an); apb.appendChild(abt);
+        }
+        apb.appendChild(am); right.appendChild(apb);
+      }
       else { var sh = el("div"); right.appendChild(sh); shareBlock("inspection", x.id, sh); }
       wrap.appendChild(left); wrap.appendChild(right); host.appendChild(wrap);
     }).catch(function(e){ host.innerHTML = ""; host.appendChild(el("p", "msg err", e.message)); });
   }
   $("inDays").addEventListener("change", function(){ B4.inspDays = this.value; inspLoad(); });
+  $("inShowAppr").addEventListener("change", function(){ B4.inspShowAppr = this.checked; inspRender(); });
 
   /* Item 7 vacancy check and item 6 mid-stay check: lists from bookings we already hold, plus a "Check done" record. */
   function checkForm(kind, row, host, onSaved){
@@ -4291,7 +4326,9 @@ window.phhAssets = function(host, post, opts){
     if(it.missedAt) c.appendChild(el("p", "aq-sub", "Marked done in HomHero at " + hhTime(it.missedAt) + " with no clean check."));
     if(!it.handled && S.why[it.res] && S.why[it.res].action !== "close"){ var wy = el("div", "aq-why"); wy.appendChild(el("b", "", S.why[it.res].action === "you" ? "Needs you: " : "Waiting: ")); wy.appendChild(document.createTextNode(S.why[it.res].reason)); c.appendChild(wy); }
     if(it.note){ var nb = el("div", "aq-note"); nb.appendChild(el("b", "", "From the housekeeper: ")); nb.appendChild(document.createTextNode(it.note)); c.appendChild(nb); }
-    if(it.kinds.indexOf("guests") >= 0){ c.appendChild(el("div", "aq-note", "More guests stayed than booked" + (it.guestsNote ? ": " + it.guestsNote : "."))); }
+    if(it.kinds.indexOf("guests") >= 0){ c.appendChild(el("div", "aq-note", "More guests stayed than booked" + (it.guestsNote ? ": " + it.guestsNote : ".")));
+      /* 30 Dec (Bella): extra guests with a photo go to the CST inbox by themselves and leave this list; these have no photo, so CST can't act on them. */
+      if(it.guestsPhotos === 0) c.appendChild(el("div", "aq-note", "No photo of the extra beds or towels, so CST can't follow it up. A word with the housekeeper.")); }
     if(it.ai){
       if(it.ai.summary) c.appendChild(el("p", "aq-sub", it.ai.summary));
       if(it.ai.flags.length){
@@ -4582,15 +4619,23 @@ window.phhAssets = function(host, post, opts){
       var go = el("button", "btn small", it.slack ? "Copy and open Slack" : "Copy message"); go.type = "button";
       var only = it.slack ? el("button", "btn ghost small", "Copy only") : null; if(only) only.type = "button";
       var mark = el("button", "btn ghost small", "Sent it another way"); mark.type = "button";
+      /* 30 Dec (Bella, MacBook): copy BEFORE opening Slack (opening a window first takes focus, so the copy failed and paste was empty),
+         and open a direct message (app_redirect with the user id) instead of the profile page, which sat on "Launching". */
       function send(openSlack){
-        var win = openSlack ? window.open("https://profhh.slack.com/team/" + encodeURIComponent(it.slack), "_blank") : null; if(win) try { win.opener = null; } catch(e){}
-        copyText(ta.value.trim(), ta).then(function(ok){ log(it, "message", openSlack ? "Slack" : "Copied", ta.value.trim().slice(0, 500), msg); });
+        var t = ta.value.trim(), ok0 = false;
+        try { ta.focus(); ta.select(); ok0 = document.execCommand("copy"); } catch(e){}
+        var p = (navigator.clipboard && window.isSecureContext) ? navigator.clipboard.writeText(t).then(function(){ return true; }, function(){ return ok0; }) : Promise.resolve(ok0);
+        var win = openSlack ? window.open("https://profhh.slack.com/app_redirect?channel=" + encodeURIComponent(it.slack), "_blank") : null; if(win) try { win.opener = null; } catch(e){}
+        p.then(function(ok){
+          if(!ok){ msg.textContent = "Couldn't copy it: select the message, copy it yourself, then tap Sent it another way."; return; }
+          log(it, "message", openSlack ? "Slack" : "Copied", t.slice(0, 500), msg);
+        });
       }
       go.addEventListener("click", function(){ send(!!it.slack); });
       if(only) only.addEventListener("click", function(){ send(false); });
       mark.addEventListener("click", function(){ log(it, "message", "Other", null, msg); });
       c.appendChild(box); acts.appendChild(go); if(only) acts.appendChild(only); acts.appendChild(mark);
-      acts.appendChild(el("span", "ms-n", it.slack ? "Opens their Slack: tap Message, paste and send." : "Not on our Slack: paste it into a text or email."));
+      acts.appendChild(el("span", "ms-n", it.slack ? "Copies the message and opens a Slack message to them: paste (Cmd+V on a Mac) and send." : "Not on our Slack: paste it into a text or email."));
     }
     acts.appendChild(msg); c.appendChild(acts);
     if((it.log || []).length) c.appendChild(el("div", "ms-log", "Last contact: " + it.log.slice(0, 3).map(function(l){ return (l.kind === "call" ? "Call" : "Message") + (l.outcome ? " (" + l.outcome + ")" : "") + " by " + (l.by || "office") + ", " + when(l.at) + (l.note && l.kind === "call" ? ": " + l.note : ""); }).join(" | ")));

@@ -21,3 +21,5 @@ jobs:
         run: deno test --allow-read tools/functions/attn-auto-staging/redact_test.ts tools/functions/attn-auto/redact_test.ts
       - name: FixCheck logic
         run: deno test --allow-read tools/functions/fixcheck-api/logic_test.ts tools/functions/fixcheck-api/claim_test.ts
+      - name: FixCheck staging API slug
+        run: node tools/fixcheck-api-slug-test.mjs

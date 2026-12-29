@@ -8,6 +8,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>FixCheck tradie</title>
+<script src="fixcheck-api.js"></script>
 <link rel="icon" type="image/png" sizes="180x180" href="icon-180.png">
 <style>
 :root{ --teal:#5bbfb5; --teal-ink:#23807a; --bg:#f4f5f5; --ink:#26323a; --muted:#5d6b73; --line:#e1e5e7; --warn:#b2461d; }
@@ -57,7 +58,7 @@ input,textarea,button{font:inherit} input,textarea{width:100%;padding:10px;borde
 <script>
 (function(){
   "use strict";
-  var API = "https://rxhpnowszmetjxbwylil.supabase.co/functions/v1/fixcheck-api";
+  var API = window.PHH_FIXCHECK_API || "https://rxhpnowszmetjxbwylil.supabase.co/functions/v1/fixcheck-api-staging";
   var KEY = "phh-tradie-code";
   var $ = function(id){ return document.getElementById(id); };
   var CODE = ""; try{ CODE = localStorage.getItem(KEY) || ""; }catch(e){}

@@ -3,6 +3,7 @@
 Staff dashboard: `staging/fixcheck.html`  
 Tradie portal: `staging/fixcheck-tradie.html`  
 API source: `tools/functions/fixcheck-api/`  
+Staging pages call `fixcheck-api-staging` by default (`staging/fixcheck-api.js`). `?api=` may switch only to `fixcheck-api` or `fixcheck-api-staging`.  
 Migration (not applied): `supabase/migrations/20261229_fixcheck.sql`
 
 Nothing here is live. Ian approves every deploy, migration, n8n workflow, HomHero read change, and outbound message separately.

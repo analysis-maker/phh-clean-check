@@ -2,7 +2,7 @@
 
 Staging FixCheck API. Not deployed. Live Clean Check functions are unchanged.
 
-Deploy only after Ian approves, and only as a new slug `fixcheck-api` (or `fixcheck-api-staging`). Apply `supabase/migrations/20261229_fixcheck.sql` first. Do not apply `supabase/seed/fixcheck_test.sql` unless Ian asks; the dashboard **Load TEST- jobs** route seeds the same TEST- rows.
+Deploy only after Ian approves, and only as the staging slug `fixcheck-api-staging`. Staging pages default to that slug. `?api=fixcheck-api` is allowed later for a live slug, and any other `?api=` value is ignored. Apply `supabase/migrations/20261229_fixcheck.sql` first. Do not apply `supabase/seed/fixcheck_test.sql` unless Ian asks; the dashboard **Load TEST- jobs** route seeds the same TEST- rows.
 
 Nothing in this function sends email or Slack. Outbox rows stay queued while `delivery_enabled` is false.
 

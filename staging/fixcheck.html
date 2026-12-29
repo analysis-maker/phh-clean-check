@@ -9,6 +9,7 @@
 <meta name="robots" content="noindex">
 <meta name="referrer" content="no-referrer">
 <title>FixCheck Maintenance</title>
+<script src="fixcheck-api.js"></script>
 <link rel="icon" type="image/png" sizes="180x180" href="icon-180.png">
 <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap" rel="stylesheet">
 <style>
@@ -78,7 +79,7 @@ tr.r{cursor:pointer} tr.r:hover td{background:#f8fbfb}
 <script>
 (function(){
   "use strict";
-  var API = "https://rxhpnowszmetjxbwylil.supabase.co/functions/v1/fixcheck-api";
+  var API = window.PHH_FIXCHECK_API || "https://rxhpnowszmetjxbwylil.supabase.co/functions/v1/fixcheck-api-staging";
   var CODE = ""; try{ CODE = localStorage.getItem("phh-staff-code") || ""; }catch(e){}
   if(!CODE){ location.replace("./"); return; }
   var $ = function(id){ return document.getElementById(id); };

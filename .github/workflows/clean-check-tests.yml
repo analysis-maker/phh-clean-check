@@ -1,0 +1,21 @@
+name: Clean Check tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Owner opt-out parser
+        run: deno test --allow-read tools/functions/maint-extras-staging/optout_test.ts
+      - name: Housekeeper outbox queue
+        run: node tools/outbox-queue-test.mjs
+      - name: Attention redaction
+        run: deno test --allow-read tools/functions/attn-auto-staging/redact_test.ts tools/functions/attn-auto/redact_test.ts

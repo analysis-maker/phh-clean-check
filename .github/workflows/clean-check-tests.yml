@@ -19,3 +19,5 @@ jobs:
         run: node tools/outbox-queue-test.mjs
       - name: Attention redaction
         run: deno test --allow-read tools/functions/attn-auto-staging/redact_test.ts tools/functions/attn-auto/redact_test.ts
+      - name: FixCheck logic
+        run: deno test --allow-read tools/functions/fixcheck-api/logic_test.ts tools/functions/fixcheck-api/claim_test.ts

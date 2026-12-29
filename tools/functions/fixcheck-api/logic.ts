@@ -24,8 +24,10 @@ export type OptOutInput = {
   maint_opt_out_note?: string | null;
   maint_opt_out_alt?: string | null;
   email?: string | null;
-  tab_a?: string | null;
-  tab_b?: string | null;
+  tab_a?: string | null; // Property Database, column AA. Source of truth.
+  tab_b?: string | null; // Property Database (Hub STAGING). Secondary.
+  main_tab?: string | null;
+  hub_tab?: string | null;
 };
 
 export type StayRow = {
@@ -180,23 +182,24 @@ export function routeOptOut(input: OptOutInput | null | undefined, jobTrade?: st
   exceptions: TradeException[];
   email: string | null;
   emailNeedsConfirm: boolean;
+  conflict: boolean;
+  mainValue: string | null;
+  hubValue: string | null;
 } {
   if (!input) {
-    return { kind: "unknown", state: "review", reason: "No owner opt-out record for this property.", raw: null, note: null, exceptions: [], email: null, emailNeedsConfirm: false };
+    return { kind: "unknown", state: "review", reason: "No owner opt-out record for this property.", raw: null, note: null, exceptions: [], email: null, emailNeedsConfirm: false, conflict: false, mainValue: null, hubValue: null };
   }
-  const tabA = input.tab_a ?? input.maint_opt_out_raw ?? null;
-  const tabB = input.tab_b ?? input.maint_opt_out_alt ?? null;
-  if (tabA && tabB && !sameOptOutCell(tabA, tabB)) {
-    return {
-      kind: "unknown", state: "review",
-      reason: "Owner opt-out tabs disagree: \"" + String(tabA).slice(0, 80) + "\" vs \"" + String(tabB).slice(0, 80) + "\".",
-      raw: String(tabA), note: String(tabB), exceptions: [], email: input.email ?? null, emailNeedsConfirm: false,
-    };
-  }
+  const mainTab = input.main_tab ?? input.tab_a ?? input.maint_opt_out_raw ?? null;
+  const hubTab = input.hub_tab ?? input.tab_b ?? input.maint_opt_out_alt ?? null;
+  const conflict = !!(mainTab && hubTab && !sameOptOutCell(mainTab, hubTab));
+  const conflictNote = conflict
+    ? " Tabs disagree. Property Database: \"" + String(mainTab).slice(0, 80) + "\". Hub STAGING: \"" + String(hubTab).slice(0, 80) + "\". Routing uses Property Database."
+    : "";
+  const tabA = mainTab;
   const raw = tabA ?? (input.maint_opt_out === true ? "Yes" : input.maint_opt_out === false ? "No" : null);
   const classified = classifyOptOut(raw ?? input.maint_opt_out_note ?? "");
   if (!raw && (input.maint_opt_out === null || input.maint_opt_out === undefined) && !input.maint_opt_out_note) {
-    return { kind: "unknown", state: "review", reason: "Owner Maintenance Opt Out is blank.", raw: null, note: null, exceptions: [], email: input.email ?? null, emailNeedsConfirm: false };
+    return { kind: "unknown", state: "review", reason: "Owner Maintenance Opt Out is blank." + conflictNote, raw: null, note: hubTab, exceptions: [], email: input.email ?? null, emailNeedsConfirm: false, conflict, mainValue: mainTab, hubValue: hubTab };
   }
   if (input.maint_opt_out_note && classified.kind === "yes") {
     classified.kind = "conditional";
@@ -205,17 +208,17 @@ export function routeOptOut(input: OptOutInput | null | undefined, jobTrade?: st
   }
   const email = input.email ?? null;
   if (classified.kind === "yes") {
-    return { kind: "yes", state: "opted_out", reason: "Owner opted out of PHH maintenance. Confirm the owner email before anything is queued.", raw: classified.raw, note: null, exceptions: [], email, emailNeedsConfirm: true };
+    return { kind: "yes", state: "opted_out", reason: "Owner opted out of PHH maintenance. Confirm the owner email before anything is queued." + conflictNote, raw: classified.raw, note: hubTab, exceptions: [], email, emailNeedsConfirm: true, conflict, mainValue: classified.raw, hubValue: hubTab };
   }
   if (classified.kind === "no") {
-    return { kind: "no", state: "clear", reason: null, raw: classified.raw, note: null, exceptions: [], email, emailNeedsConfirm: false };
+    return { kind: "no", state: "clear", reason: conflict ? conflictNote.trim() : null, raw: classified.raw, note: hubTab, exceptions: [], email, emailNeedsConfirm: false, conflict, mainValue: classified.raw, hubValue: hubTab };
   }
   if (classified.kind === "conditional") {
     const hit = classified.exceptions.find((e) => e.trade === "all" || e.trade === jobTrade);
     const extra = hit ? (hit.ownerDoes ? " Owner may do this trade." : "") + (hit.named ? " Named tradie: " + hit.named + "." : "") : "";
-    return { kind: "conditional", state: "review", reason: "Owner opt-out is conditional: " + (classified.note || classified.raw) + extra, raw: classified.raw, note: classified.note, exceptions: classified.exceptions, email, emailNeedsConfirm: false };
+    return { kind: "conditional", state: "review", reason: "Owner opt-out is conditional: " + (classified.note || classified.raw) + extra + conflictNote, raw: classified.raw, note: classified.note, exceptions: classified.exceptions, email, emailNeedsConfirm: false, conflict, mainValue: classified.raw, hubValue: hubTab };
   }
-  return { kind: "unknown", state: "review", reason: "Owner Maintenance Opt Out is unknown" + (classified.raw ? ": " + classified.raw : "."), raw: classified.raw, note: classified.note, exceptions: classified.exceptions, email, emailNeedsConfirm: false };
+  return { kind: "unknown", state: "review", reason: "Owner Maintenance Opt Out is unknown" + (classified.raw ? ": " + classified.raw : ".") + conflictNote, raw: classified.raw, note: classified.note, exceptions: classified.exceptions, email, emailNeedsConfirm: false, conflict, mainValue: classified.raw, hubValue: hubTab };
 }
 
 export function ownerEmailForQueue(opts: { confirmed?: boolean; email?: string | null }): { ok: boolean; error?: string } {
@@ -474,6 +477,69 @@ export function isOverdue(nowMs: number, dueEnd: string | null | undefined, stat
   if (!dueEnd) return false;
   if (!["broadcast", "assigned", "awaiting_parts", "reopened"].includes(status)) return false;
   return Date.parse(dueEnd) < nowMs;
+}
+
+export function missKey(job: { due_end?: string | null; claimed_by?: string | null; claimed_at?: string | null }): string {
+  return `${job.due_end || ""}|${job.claimed_by || ""}|${job.claimed_at || ""}`;
+}
+
+// Reopened jobs that nobody has claimed again must not be reopened or struck a second time.
+export function shouldReopen(job: { status: string; claimed_by?: string | null; due_end?: string | null }, nowMs: number): boolean {
+  if (job.status === "awaiting_parts") return false;
+  if (job.status === "reopened" && !job.claimed_by) return false;
+  if (!["broadcast", "assigned", "reopened"].includes(job.status)) return false;
+  return isOverdue(nowMs, job.due_end, job.status === "reopened" ? "assigned" : job.status);
+}
+
+export function shouldStrike(job: { claimed_by?: string | null; miss_key?: string | null; due_end?: string | null; claimed_at?: string | null }): boolean {
+  if (!job.claimed_by) return false;
+  return job.miss_key !== missKey(job);
+}
+
+export function hhJobId(map: unknown, slot: number): number | null {
+  if (!map || typeof map !== "object") return null;
+  const rec = map as Record<string, unknown>;
+  const v = rec[String(slot)] ?? rec[slot as unknown as string];
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+export function outboxDeliverable(row: { status?: string; test?: boolean; channel?: string }, opts: { deliveryEnabled: boolean; slackChannel: unknown }): boolean {
+  if (!opts.deliveryEnabled) return false;
+  if (row.test) return false;
+  if (row.status !== "queued") return false;
+  if (row.channel === "slack" && !String(opts.slackChannel ?? "").trim()) return false;
+  return true;
+}
+
+export function pendingOutboxRows<T extends { status?: string; test?: boolean; channel?: string }>(
+  rows: T[],
+  opts: { slackChannel: unknown; limit?: number; offset?: number },
+): T[] {
+  const filtered = rows.filter((r) => {
+    if (r.status && r.status !== "queued") return false;
+    if (r.test) return false;
+    if (r.channel === "slack" && !String(opts.slackChannel ?? "").trim()) return false;
+    return true;
+  });
+  const offset = Math.max(0, Number(opts.offset) || 0);
+  const limit = Math.min(100, Math.max(1, Number(opts.limit) || 100));
+  return filtered.slice(offset, offset + limit);
+}
+
+export type OutboxClaimRow = { id: string; status: string; test?: boolean; channel?: string };
+
+export function claimOutboxRows(rows: OutboxClaimRow[], opts: { deliveryEnabled: boolean; slackChannel: unknown; limit?: number }): { claimed: OutboxClaimRow[]; skipped: string[] } {
+  const claimed: OutboxClaimRow[] = [];
+  const skipped: string[] = [];
+  const limit = Math.min(100, Math.max(1, Number(opts.limit) || 20));
+  for (const row of rows) {
+    if (claimed.length >= limit) break;
+    if (!outboxDeliverable(row, opts)) { skipped.push(row.id); continue; }
+    claimed.push({ ...row, status: "claimed" });
+    row.status = "claimed";
+  }
+  return { claimed, skipped };
 }
 
 export function nextStrike(current: number): { strikes: number; warn: boolean } {

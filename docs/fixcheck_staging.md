@@ -11,6 +11,7 @@ Nothing here is live. Ian approves every deploy, migration, n8n workflow, HomHer
 ## Assumptions
 - Slack channel undecided (both maintenance channels archived). Broadcast still writes a Slack outbox row with a null channel.
 - Blank or unknown opt-out goes to Needs review.
+- Property Database column AA is the source of truth. Hub STAGING is secondary. If the two tabs disagree, routing uses Property Database and staff see both values.
 - Conditional opt-out, including trade exceptions such as a named electrician, goes to Needs review.
 - Angus may approve each broadcast during the pilot (`broadcast_requires_approval`, default on).
 - Owner email on opted-out jobs is shown for staff confirmation before any outbox row is written.
@@ -18,6 +19,6 @@ Nothing here is live. Ian approves every deploy, migration, n8n workflow, HomHer
 - Occupancy uses `qa_stay_info` and `qa_cleans`. HomHero is not called.
 
 ## n8n workflows to add later
-1. Outbox delivery (email + Slack), only after approval.
+1. Outbox delivery (email + Slack), only after approval. Use `/outbox-claim` then `/outbox-result`. `/outbox-pending` is a read-only preview and skips TEST and blank-channel Slack rows.
 2. New-job intake from housekeeper maintenance issues.
-3. 24-hour reminders and overdue reopen / strike tick.
+3. `/tick-reminders` for 24-hour reminders, and `/tick-overdue` for reopen and one strike per miss.

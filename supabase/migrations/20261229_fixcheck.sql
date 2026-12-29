@@ -66,6 +66,8 @@ create table if not exists public.fixcheck_jobs (
   ref text not null unique default ('FC-' || lpad(nextval('public.fixcheck_job_ref_seq')::text, 5, '0')),
   source text not null check (source in ('hk', 'staff', 'intake')),
   source_key text unique,
+  hh_job_id integer,
+  miss_key text,
   property_key text,
   property_id text,
   property_name text not null,
@@ -89,6 +91,8 @@ create table if not exists public.fixcheck_jobs (
   opt_out_kind text check (opt_out_kind in ('yes', 'no', 'conditional', 'unknown')),
   opt_out_raw text,
   opt_out_note text,
+  opt_out_hub_raw text,
+  opt_out_conflict boolean not null default false,
   opt_out_exceptions jsonb not null default '[]'::jsonb,
   owner_email text,
   owner_email_confirmed boolean not null default false,
@@ -160,10 +164,15 @@ create table if not exists public.fixcheck_outbox (
   subject text,
   body text,
   payload jsonb not null default '{}'::jsonb,
-  status text not null default 'queued' check (status in ('queued', 'held', 'cancelled')),
+  status text not null default 'queued' check (status in ('queued', 'held', 'cancelled', 'claimed', 'sent', 'failed')),
   job_id uuid references public.fixcheck_jobs(id) on delete set null,
   test boolean not null default false,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  claimed_at timestamptz,
+  claimed_by text,
+  sent_at timestamptz,
+  failed_at timestamptz,
+  last_error text
 );
 create index if not exists fixcheck_outbox_status on public.fixcheck_outbox (status, created_at);
 
@@ -219,6 +228,34 @@ $$;
 
 revoke all on function public.fixcheck_claim_job(uuid, uuid, boolean, text) from public, anon, authenticated;
 grant execute on function public.fixcheck_claim_job(uuid, uuid, boolean, text) to service_role;
+
+create or replace function public.fixcheck_outbox_claim(p_limit int, p_allow_slack boolean)
+returns setof public.fixcheck_outbox
+language plpgsql
+security invoker
+set search_path = public
+as $$
+begin
+  return query
+  with picked as (
+    select id from public.fixcheck_outbox
+     where status = 'queued'
+       and test = false
+       and (channel <> 'slack' or p_allow_slack)
+     order by created_at
+     limit greatest(1, least(coalesce(p_limit, 20), 100))
+     for update skip locked
+  )
+  update public.fixcheck_outbox o
+     set status = 'claimed', claimed_at = now(), claimed_by = 'n8n'
+    from picked
+   where o.id = picked.id
+     and o.status = 'queued'
+  returning o.*;
+end
+$$;
+revoke all on function public.fixcheck_outbox_claim(int, boolean) from public, anon, authenticated;
+grant execute on function public.fixcheck_outbox_claim(int, boolean) to service_role;
 
 do $$
 declare t text;

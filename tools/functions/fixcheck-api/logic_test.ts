@@ -25,7 +25,18 @@ Deno.test("opt-out routing: yes / no / conditional / unknown", () => {
   eq(routeOptOut({ maint_opt_out: null, maint_opt_out_raw: null }).state, "review", "blank review");
   eq(routeOptOut(null).state, "review", "missing owner");
   eq(routeOptOut({ maint_opt_out: false, maint_opt_out_raw: "No" }).state, "clear", "plain No");
-  eq(routeOptOut({ tab_a: "Yes", tab_b: "No" }).kind, "unknown", "tabs disagree");
+  const disagreeYes = routeOptOut({ main_tab: "Yes", hub_tab: "No" });
+  eq(disagreeYes.kind, "yes", "main tab Yes wins");
+  eq(disagreeYes.state, "opted_out", "main Yes still opted out");
+  eq(disagreeYes.conflict, true, "conflict flagged");
+  eq(disagreeYes.mainValue, "Yes", "main value kept");
+  eq(disagreeYes.hubValue, "No", "hub value kept");
+  ok(/Property Database: "Yes"/.test(disagreeYes.reason || ""), "staff see main value");
+  ok(/Hub STAGING: "No"/.test(disagreeYes.reason || ""), "staff see hub value");
+  const disagreeNo = routeOptOut({ tab_a: "No", tab_b: "Yes" });
+  eq(disagreeNo.kind, "no", "main tab No wins");
+  eq(disagreeNo.state, "clear", "main No stays clear");
+  eq(disagreeNo.conflict, true, "No/Yes conflict flagged");
   eq(parseOptOut("Yes - 06/10/2026").bool, true, "dated Yes still opted out at parse");
 });
 

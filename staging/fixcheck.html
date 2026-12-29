@@ -116,6 +116,8 @@ tr.r{cursor:pointer} tr.r:hover td{background:#f8fbfb}
       tr.appendChild(el("td", "", j.property_name + (j.suburb ? " · " + j.suburb : "")));
       var issue = el("td", "", j.issue_text);
       if(j.opt_out_kind) issue.appendChild(el("span", "chip" + (j.opt_out_kind === "yes" ? " warn" : ""), "Opt-out: " + j.opt_out_kind));
+      if(j.opt_out_conflict) issue.appendChild(el("span", "chip warn", "Tabs disagree"));
+      if(j.opt_out_conflict) issue.appendChild(el("div", "msg", "Property Database: " + (j.opt_out_raw || "(blank)") + ". Hub STAGING: " + (j.opt_out_hub_raw || "(blank)") + "."));
       if(j.review_reason) issue.appendChild(el("div", "msg", j.review_reason));
       tr.appendChild(issue);
       tr.appendChild(el("td", "", j.trade || ""));

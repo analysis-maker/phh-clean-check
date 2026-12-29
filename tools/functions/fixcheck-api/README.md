@@ -6,4 +6,4 @@ Deploy only after Ian approves, and only as the staging slug `fixcheck-api-stagi
 
 Nothing in this function sends email or Slack. Outbox rows stay queued while `delivery_enabled` is false.
 
-Owner opt-out is modelled as yes / no / conditional / unknown. Conditional and unknown go to Needs review. Clear yes stays in Needs review until staff confirm the owner email, because `qa_owner_contacts.email` may not match the sheet.
+Owner opt-out is modelled as yes / no / conditional / unknown. Conditional and unknown go to Needs review. Clear yes stays in Needs review until staff confirm the owner email, because `qa_owner_contacts.email` may not match the sheet. Property Database column AA is the source of truth. If Hub STAGING disagrees, routing still uses Property Database and staff see both values.

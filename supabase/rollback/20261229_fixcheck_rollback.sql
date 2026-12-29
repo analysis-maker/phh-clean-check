@@ -1,4 +1,5 @@
 -- Undo 20261229_fixcheck.sql. Apply only if Ian asks to remove FixCheck tables.
+drop function if exists public.fixcheck_outbox_claim(int, boolean);
 drop function if exists public.fixcheck_claim_job(uuid, uuid, boolean, text);
 drop table if exists public.fixcheck_audit;
 drop table if exists public.fixcheck_outbox;

@@ -9,11 +9,12 @@
 // Tradie (fixcheck_tradie_codes):
 //   /tradie-login /tradie-jobs /tradie-accept /tradie-parts /tradie-release /tradie-complete /tradie-upload
 // n8n (header x-sync-key), still no send:
-//   /intake-hk /tick-overdue /tick-reminders /outbox-pending
+//   /intake-hk /tick-overdue /tick-reminders /outbox-pending /outbox-claim /outbox-result
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import {
-  broadcastCopy, categoriseTrade, dueWindow, inferDueMode, isOverdue, isTestName,
-  locationConfidence, matchPlan, needsReview, occupancyAt, ownerEmailForQueue, reminderDue, routeOptOut,
+  broadcastCopy, categoriseTrade, dueWindow, hhJobId, inferDueMode, isOverdue, isTestName,
+  locationConfidence, matchPlan, missKey, needsReview, occupancyAt, outboxDeliverable, ownerEmailForQueue,
+  pendingOutboxRows, reminderDue, routeOptOut, shouldReopen, shouldStrike,
   stripAccess, suburbOf, type Contractor, type DueMode,
 } from "./logic.ts";
 
@@ -134,6 +135,7 @@ async function openJob(input: {
   created_by: string;
   test?: boolean;
   ownerOverride?: any;
+  hh_job_id?: number | null;
 }) {
   if (input.source_key) {
     const { data: had } = await sb.from("fixcheck_jobs").select("id, ref, status").eq("source_key", input.source_key).maybeSingle();
@@ -154,9 +156,13 @@ async function openJob(input: {
   if (opt.kind === "yes") {
     status = "needs_review";
     review_reason = "Owner opted out. Confirm the owner email shown here before anything is queued. qa_owner_contacts.email may not match the sheet.";
+    if (opt.conflict) review_reason += " Tabs disagree. Property Database: \"" + (opt.mainValue || "") + "\". Hub STAGING: \"" + (opt.hubValue || "") + "\". Routing uses Property Database.";
   } else if (review) {
     status = "needs_review";
     review_reason = opt.state === "review" ? opt.reason : (review === "trade" ? "Trade guess is low confidence." : "Property location is unclear.");
+  } else if (opt.conflict) {
+    status = "needs_review";
+    review_reason = opt.reason;
   }
 
   if (mode === "urgent" && !input.guest_approval && opt.kind !== "yes") {
@@ -173,8 +179,9 @@ async function openJob(input: {
     guest_approval: !!input.guest_approval, guest_approval_by: input.guest_approval ? (input.guest_approval_by ?? input.created_by) : null,
     guest_approval_at: input.guest_approval ? new Date().toISOString() : null,
     status, opt_out_state: opt.state, opt_out_kind: opt.kind, opt_out_raw: opt.raw, opt_out_note: opt.note,
+    opt_out_hub_raw: opt.hubValue, opt_out_conflict: !!opt.conflict,
     opt_out_exceptions: opt.exceptions, owner_email: opt.email, owner_email_confirmed: false,
-    review_reason,
+    review_reason, hh_job_id: input.hh_job_id ?? null,
     test: !!input.test || isTestName(input.property_name), created_by: input.created_by,
   };
   const { data: job, error } = await sb.from("fixcheck_jobs").insert(row).select("*").maybeSingle();
@@ -213,7 +220,7 @@ async function signedPhotos(paths: string[]) {
 
 async function intakeHousekeeper(actor: string, testOnly: boolean) {
   const since = new Date(Date.now() - 21 * 86400000).toISOString();
-  let q = sb.from("qa_submissions").select("id, res, cleaner_name, submitted_at, maintenance").gte("submitted_at", since).not("maintenance", "is", null).order("submitted_at", { ascending: false }).limit(200);
+  let q = sb.from("qa_submissions").select("id, res, cleaner_name, submitted_at, maintenance, hh_maint_jobs").gte("submitted_at", since).not("maintenance", "is", null).order("submitted_at", { ascending: false }).limit(200);
   if (testOnly) q = q.like("res", "TEST-%");
   const { data: subs } = await q;
   const created: any[] = [];
@@ -228,7 +235,7 @@ async function intakeHousekeeper(actor: string, testOnly: boolean) {
       const r = await openJob({
         source: "hk", source_key: key, property_name: cl?.property_name || "Unknown property", property_id: cl?.property_id,
         issue_text: String(m?.text ?? ""), photos, urgent: !!m?.urgent, created_by: actor,
-        test: String(s.res).startsWith("TEST-") || testOnly,
+        test: String(s.res).startsWith("TEST-") || testOnly, hh_job_id: hhJobId(s.hh_maint_jobs, n),
       });
       if (!r.duplicate) created.push({ id: r.job.id, ref: r.job.ref, status: r.job.status });
     }
@@ -236,24 +243,29 @@ async function intakeHousekeeper(actor: string, testOnly: boolean) {
   return created;
 }
 
-async function runTick(actor: string) {
+async function runOverdue(actor: string) {
   const now = Date.now();
-  const { data: jobs } = await sb.from("fixcheck_jobs").select("*").in("status", ["broadcast", "assigned", "awaiting_parts", "reopened"]);
+  const { data: jobs } = await sb.from("fixcheck_jobs").select("*").in("status", ["broadcast", "assigned", "reopened"]);
   const reopened: string[] = [];
   for (const j of jobs ?? []) {
-    if (!isOverdue(now, j.due_end, j.status)) continue;
-    if (j.status === "awaiting_parts") continue; // paused
-    await sb.from("fixcheck_jobs").update({ status: "reopened", claimed_by: null, claimed_at: null, updated_at: new Date().toISOString() }).eq("id", j.id);
-    await sb.from("fixcheck_claims").update({ released_at: new Date().toISOString() }).eq("job_id", j.id).is("released_at", null);
-    if (j.claimed_by) {
+    if (!shouldReopen(j, now)) continue;
+    const key = missKey(j);
+    if (shouldStrike(j)) {
       const { data: co } = await sb.from("fixcheck_contractors").select("strike_count, name").eq("id", j.claimed_by).maybeSingle();
       const strikes = (Number(co?.strike_count) || 0) + 1;
       await sb.from("fixcheck_contractors").update({ strike_count: strikes }).eq("id", j.claimed_by);
-      await audit(j.id, actor, "strike", { contractor: co?.name, strikes, warn: strikes >= 3 });
+      await audit(j.id, actor, "strike", { contractor: co?.name, strikes, warn: strikes >= 3, miss_key: key });
     }
+    await sb.from("fixcheck_jobs").update({ status: "reopened", claimed_by: null, claimed_at: null, miss_key: key, updated_at: new Date().toISOString() }).eq("id", j.id);
+    await sb.from("fixcheck_claims").update({ released_at: new Date().toISOString() }).eq("job_id", j.id).is("released_at", null);
     await audit(j.id, actor, "reopened", { reason: "Not done by due window" });
     reopened.push(j.ref);
   }
+  return { reopened };
+}
+
+async function runReminders(actor: string) {
+  const now = Date.now();
   const { data: assigned } = await sb.from("fixcheck_jobs").select("*").eq("status", "assigned");
   let reminders = 0;
   for (const j of assigned ?? []) {
@@ -263,12 +275,36 @@ async function runTick(actor: string) {
       idempotency_key: `tradie-remind:${j.id}:${j.claimed_by}`,
       channel: "email", kind: "tradie_reminder", to_addr: co?.email ?? null,
       subject: `Reminder: FixCheck ${j.ref} still open`,
-      body: `${co?.name || "Tradie"}, job ${j.ref} at ${j.property_name} is still open. Due window ends ${j.due_end}. Queued only; nothing was sent.`,
+      body: `${co?.name || "Tradie"}, job ${j.ref}${j.hh_job_id ? " / HomHero " + j.hh_job_id : ""} at ${j.property_name} is still open. Due window ends ${j.due_end}. Queued only; nothing was sent.`,
       job_id: j.id, test: j.test,
     });
     reminders++;
   }
-  return { reopened, reminders };
+  await audit(null, actor, "tick_reminders", { reminders });
+  return { reminders };
+}
+
+async function signedOutboxRow(row: any) {
+  const paths: string[] = [];
+  const payload = row.payload || {};
+  if (Array.isArray(payload.photos)) paths.push(...payload.photos.map(String));
+  if (payload.path) paths.push(String(payload.path));
+  if (row.job_id) {
+    const { data: job } = await sb.from("fixcheck_jobs").select("photos, ref, hh_job_id, property_name").eq("id", row.job_id).maybeSingle();
+    if (Array.isArray(job?.photos)) paths.push(...job.photos.map(String));
+    const { data: atts } = await sb.from("fixcheck_attachments").select("path").eq("job_id", row.job_id);
+    for (const a of atts ?? []) if (a.path) paths.push(String(a.path));
+    const { data: inv } = await sb.from("fixcheck_invoices").select("path").eq("job_id", row.job_id);
+    for (const a of inv ?? []) if (a.path) paths.push(String(a.path));
+    row.job_ref = job?.ref ?? null;
+    row.hh_job_id = job?.hh_job_id ?? null;
+  }
+  const attachments = [];
+  for (const path of [...new Set(paths.filter(Boolean))].slice(0, 20)) {
+    const { data } = await sb.storage.from(BUCKET).createSignedUrl(path, 3600);
+    attachments.push({ path, signedUrl: data?.signedUrl ?? null });
+  }
+  return { ...row, attachments };
 }
 
 Deno.serve(async (req) => {
@@ -282,14 +318,47 @@ Deno.serve(async (req) => {
   try { body = await req.json(); } catch { body = {}; }
 
   try {
-    if (["intake-hk", "tick-overdue", "tick-reminders", "outbox-pending"].includes(String(route))) {
+    if (["intake-hk", "tick-overdue", "tick-reminders", "outbox-pending", "outbox-claim", "outbox-result"].includes(String(route))) {
       if (!(await syncKeyOk(req.headers.get("x-sync-key")))) return fail("Forbidden.", 403);
       if (route === "intake-hk") return json({ ok: true, created: await intakeHousekeeper("n8n", body.test === true) });
-      if (route === "tick-overdue" || route === "tick-reminders") return json({ ok: true, ...(await runTick("n8n")) });
+      if (route === "tick-overdue") return json({ ok: true, ...(await runOverdue("n8n")) });
+      if (route === "tick-reminders") return json({ ok: true, ...(await runReminders("n8n")) });
       if (route === "outbox-pending") {
-        const delivery = await setting("delivery_enabled", false);
-        const { data } = await sb.from("fixcheck_outbox").select("*").eq("status", "queued").order("created_at").limit(100);
-        return json({ ok: true, delivery_enabled: delivery === true, rows: data ?? [], note: "Delivery stays off until Ian approves n8n." });
+        const delivery = (await setting("delivery_enabled", false)) === true;
+        const slack = await setting("slack_channel", null);
+        const limit = Math.min(100, Math.max(1, Number(body.limit) || 100));
+        const offset = Math.max(0, Number(body.offset) || 0);
+        const { data } = await sb.from("fixcheck_outbox").select("*").eq("status", "queued").eq("test", false).order("created_at").range(0, 499);
+        const rows = pendingOutboxRows(data ?? [], { slackChannel: slack, limit, offset });
+        return json({ ok: true, delivery_enabled: delivery, rows, next_offset: offset + rows.length, note: "Delivery stays off until Ian approves n8n." });
+      }
+      if (route === "outbox-claim") {
+        const delivery = (await setting("delivery_enabled", false)) === true;
+        if (!delivery) return json({ ok: true, delivery_enabled: false, rows: [], note: "delivery_enabled is off. Nothing claimed." });
+        const slack = String((await setting("slack_channel", null)) ?? "").trim();
+        const { data, error } = await sb.rpc("fixcheck_outbox_claim", { p_limit: Math.min(100, Math.max(1, Number(body.limit) || 20)), p_allow_slack: !!slack });
+        if (error) return fail("Could not claim outbox rows.", 500);
+        const rows = [];
+        for (const row of data ?? []) {
+          if (!outboxDeliverable({ ...row, status: "queued" }, { deliveryEnabled: true, slackChannel: slack })) continue;
+          rows.push(await signedOutboxRow(row));
+        }
+        return json({ ok: true, delivery_enabled: true, rows });
+      }
+      if (route === "outbox-result") {
+        const key = String(body.idempotency_key ?? "");
+        const result = String(body.status ?? "");
+        if (!key) return fail("idempotency_key is required.");
+        if (result !== "sent" && result !== "failed") return fail("status must be sent or failed.");
+        const { data: row } = await sb.from("fixcheck_outbox").select("*").eq("idempotency_key", key).maybeSingle();
+        if (!row) return fail("Not found.", 404);
+        if (row.status !== "claimed" && row.status !== "failed") return fail("Row is not claimed.");
+        const patch = result === "sent"
+          ? { status: "sent", sent_at: new Date().toISOString(), last_error: null }
+          : { status: "failed", failed_at: new Date().toISOString(), last_error: String(body.error ?? "").slice(0, 500) || "failed" };
+        const { error } = await sb.from("fixcheck_outbox").update(patch).eq("id", row.id);
+        if (error) return fail("Could not save result.", 500);
+        return json({ ok: true });
       }
     }
 
@@ -368,9 +437,9 @@ Deno.serve(async (req) => {
           const outId = await queueOutbox({
             idempotency_key: `invoice:${id}`,
             channel: "email", kind: "invoice", to_addr: invEmail,
-            subject: `${job.property_name} ${job.ref} invoice`,
-            body: `Invoice for ${job.property_name}, FixCheck ${job.ref}. Queued only; nothing was sent.`,
-            payload: { path: body.invoice_path, property: job.property_name, ref: job.ref },
+            subject: `${job.property_name} ${job.ref}${job.hh_job_id ? " HH" + job.hh_job_id : ""} invoice`,
+            body: `Invoice for ${job.property_name}, FixCheck ${job.ref}${job.hh_job_id ? ", HomHero job " + job.hh_job_id : ""}. Queued only; nothing was sent.`,
+            payload: { path: body.invoice_path, property: job.property_name, ref: job.ref, hh_job_id: job.hh_job_id ?? null },
             job_id: id, test: job.test,
           });
           await sb.from("fixcheck_invoices").insert({ job_id: id, path: String(body.invoice_path), uploaded_by: who.name, outbox_id: outId });
@@ -602,7 +671,7 @@ Deno.serve(async (req) => {
       if (error) return fail("Could not start upload.", 500);
       return json({ ok: true, path, signedUrl: data.signedUrl });
     }
-    if (route === "tick") return json({ ok: true, ...(await runTick(who.name)) });
+    if (route === "tick") return json({ ok: true, ...(await runOverdue(who.name)), ...(await runReminders(who.name)) });
     return fail("Not found.", 404);
   } catch (e: any) {
     const msg = String(e?.message ?? e);

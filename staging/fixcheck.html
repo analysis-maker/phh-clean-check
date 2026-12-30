@@ -28,6 +28,7 @@ html,body{margin:0} body{background:var(--bg);color:var(--ink);font:400 14px/1.4
 .tab .n{display:inline-block;min-width:18px;margin-left:4px;padding:0 6px;border-radius:10px;background:var(--miss);color:#fff;font-size:11px}
 main{padding:14px 16px 64px;max-width:1400px;margin:0 auto}
 .trial{background:#e5f1f8;color:#1f6f9a;border:1px solid #c9e1ee;padding:8px 12px;border-radius:4px;margin-bottom:12px}
+.trial.test{background:#fff4d6;color:#7a4b00;border-color:#f0d48a}
 .btn{border:0;border-radius:4px;background:var(--teal);color:#fff;font-weight:500;padding:8px 12px;cursor:pointer;text-transform:uppercase;font-size:12px}
 .btn.ghost{background:#fff;color:var(--teal-ink);border:1px solid var(--teal)}
 .filters,.box{background:#fff;border:1px solid var(--line);border-radius:4px;padding:12px;margin-bottom:12px}
@@ -41,6 +42,9 @@ tr.r{cursor:pointer} tr.r:hover td{background:#f8fbfb}
 .msg{color:var(--muted)} .err{color:var(--warn);font-weight:500}
 .detail{background:var(--teal-soft)}
 .grid{display:grid;gap:8px} label{font-size:12px;color:var(--muted)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px}
+.kpi{background:#fff;border:1px solid var(--line);border-radius:4px;padding:10px}
+.kpi b{display:block;font-size:22px}
 @media (max-width:760px){ table,thead,tbody,tr,td{display:block;width:100%} thead{display:none} }
 </style>
 </head><body>
@@ -51,25 +55,40 @@ tr.r{cursor:pointer} tr.r:hover td{background:#f8fbfb}
 </header>
 <nav class="tabs" id="tabs"></nav>
 <main>
-  <p class="trial">Staging FixCheck. Nothing is emailed or posted to Slack. Owner opt-out is checked first. Clear Yes stays in Needs review until staff confirm the owner email. Conditional and unknown opt-out also stay in Needs review. Broadcast approval by Angus is on by default.</p>
+  <p class="trial" id="banner">Staging FixCheck. Real jobs. Nothing is emailed or posted to Slack. Owner opt-out is checked first. Blank, conditional and unknown opt-outs stay in Needs review. Urgent jobs need guest permission and a note.</p>
   <div class="filters">
-    <button class="btn" type="button" id="seed">Load TEST- jobs</button>
+    <button class="btn" type="button" id="scopeReal">Real jobs</button>
+    <button class="btn ghost" type="button" id="scopeTest">TEST jobs</button>
+    <button class="btn ghost" type="button" id="seed">Load TEST- jobs</button>
     <button class="btn ghost" type="button" id="intake">Import housekeeper issues</button>
     <button class="btn ghost" type="button" id="tick">Run overdue / reminder tick</button>
-    <label><input type="checkbox" id="approve" checked> Angus approves each broadcast</label>
+    <label><input type="checkbox" id="approve" checked> Approver signs off each broadcast</label>
+    <label>Urgent unclaimed alert <input id="waitUrgent" type="number" min="1" value="30" style="width:64px"> min</label>
+    <label>Other unclaimed alert <input id="waitOther" type="number" min="1" value="240" style="width:64px"> min</label>
+    <button class="btn ghost" type="button" id="saveWaits">Save alert waits</button>
     <span class="msg" id="msg">Loading...</span>
   </div>
+  <div class="box" id="alertBox" hidden></div>
   <section class="box" id="newBox">
     <b>Log a job</b>
     <div class="grid" style="margin-top:8px">
       <input id="prop" placeholder="Property name">
       <textarea id="issue" placeholder="What needs fixing"></textarea>
       <select id="mode"><option value="">Due mode from occupancy</option><option value="urgent">Urgent</option><option value="occupied">Occupied</option><option value="vacant">Vacant</option></select>
-      <label><input type="checkbox" id="guest"> Guest approval recorded (required for urgent)</label>
+      <select id="priority"><option value="normal">Priority normal</option><option value="high">Priority high</option><option value="urgent">Priority urgent</option><option value="low">Priority low</option></select>
+      <label><input type="checkbox" id="guest"> Guest permission recorded (required for urgent)</label>
+      <textarea id="guestNote" placeholder="Who gave permission and how"></textarea>
+      <label><input type="checkbox" id="createTest"> Save as TEST job</label>
       <button class="btn" type="button" id="create">Save job</button>
+      <p class="msg" id="similarWarn"></p>
     </div>
   </section>
-  <div class="box" style="padding:0;overflow:auto">
+  <section class="box" id="kpiBox" hidden>
+    <b>KPI</b>
+    <div class="kpis" id="kpiCards"></div>
+    <div id="kpiContractors"></div>
+  </section>
+  <div class="box" style="padding:0;overflow:auto" id="boardBox">
     <table>
       <thead><tr><th>Status</th><th>Ref</th><th>Property</th><th>Issue</th><th>Trade</th><th>Due</th><th>Tradie</th><th>Strikes</th></tr></thead>
       <tbody id="rows"></tbody>
@@ -85,9 +104,9 @@ tr.r{cursor:pointer} tr.r:hover td{background:#f8fbfb}
   var $ = function(id){ return document.getElementById(id); };
   var TABS = [
     ["needs_review","New / needs review"],["broadcast","Broadcast"],["assigned","Assigned"],
-    ["awaiting_parts","Awaiting parts"],["overdue","Overdue / reopened"],["completed","Completed"],["opted_out","Opted out"]
+    ["awaiting_parts","Awaiting parts"],["overdue","Overdue / reopened"],["completed","Completed"],["opted_out","Opted out"],["kpis","KPI"]
   ];
-  var state = { tab: "needs_review", views: {}, open: null, contractors: [] };
+  var state = { tab: "needs_review", views: {}, open: null, contractors: [], test: false, canManage: false, canApprove: false, settings: {}, alerts: [] };
   function post(route, body){
     return fetch(API + "/" + route, { method:"POST", headers:{ "content-type":"application/json" }, body: JSON.stringify(Object.assign({ code: CODE }, body || {})) })
       .then(function(r){ return r.json().then(function(j){ if(!r.ok) { var err = new Error(j.error || ("Error " + r.status)); err.status = r.status; throw err; } return j; }); })
@@ -95,32 +114,62 @@ tr.r{cursor:pointer} tr.r:hover td{background:#f8fbfb}
   }
   function el(tag, cls, text){ var e = document.createElement(tag); if(cls) e.className = cls; if(text != null) e.textContent = text; return e; }
   function when(iso){ if(!iso) return ""; var d = new Date(iso); return isNaN(d) ? String(iso) : d.toLocaleString("en-AU", { timeZone:"Australia/Sydney", day:"numeric", month:"short", hour:"numeric", minute:"2-digit" }); }
+  function say(text, bad){ $("msg").className = bad ? "msg err" : "msg"; $("msg").textContent = text; }
   $("out").onclick = function(){ try{ localStorage.removeItem("phh-staff-code"); }catch(e){} location.replace("./"); };
+  function setScope(test){
+    state.test = !!test; state.open = null;
+    $("scopeReal").className = state.test ? "btn ghost" : "btn";
+    $("scopeTest").className = state.test ? "btn" : "btn ghost";
+    $("banner").className = state.test ? "trial test" : "trial";
+    $("banner").textContent = state.test
+      ? "TEST jobs only. These stay separate from real shadow jobs. Nothing is emailed or posted to Slack."
+      : "Staging FixCheck. Real jobs. Nothing is emailed or posted to Slack. Owner opt-out is checked first. Blank, conditional and unknown opt-outs stay in Needs review. Urgent jobs need guest permission and a note.";
+    $("createTest").checked = state.test;
+    load();
+  }
   function setTabs(){
     var nav = $("tabs"); nav.innerHTML = "";
     TABS.forEach(function(t){
       var b = el("button", "tab", t[1]); b.type = "button"; b.setAttribute("aria-selected", state.tab === t[0] ? "true" : "false");
-      var n = (state.views[t[0]] || []).length; if(n) b.appendChild(el("span", "n", String(n)));
+      var n = t[0] === "kpis" ? 0 : (state.views[t[0]] || []).length; if(n) b.appendChild(el("span", "n", String(n)));
       b.onclick = function(){ state.tab = t[0]; state.open = null; setTabs(); render(); };
       nav.appendChild(b);
     });
   }
+  function renderAlerts(){
+    var box = $("alertBox"); box.innerHTML = "";
+    if(!state.alerts.length){ box.hidden = true; return; }
+    box.hidden = false;
+    box.appendChild(el("b", "", "Unclaimed broadcasts"));
+    state.alerts.forEach(function(a){
+      box.appendChild(el("p", "msg", a.ref + " · " + a.property_name + " · " + (a.due_mode || "") + " · waiting since " + when(a.broadcast_at)));
+    });
+  }
   function render(){
+    $("kpiBox").hidden = state.tab !== "kpis";
+    $("boardBox").hidden = state.tab === "kpis";
+    if(state.tab === "kpis"){ loadKpis(); return; }
     var tb = $("rows"); tb.innerHTML = "";
     var list = state.views[state.tab] || [];
-    if(!list.length){ var tr = el("tr"); var td = el("td", "", "None in this view."); td.colSpan = 8; tr.appendChild(td); tb.appendChild(tr); return; }
+    if(!list.length){ var tr = el("tr"); var td = el("td", "", state.test ? "None in this TEST view." : "None in this real-job view."); td.colSpan = 8; tr.appendChild(td); tb.appendChild(tr); return; }
     list.forEach(function(j){
       var tr = el("tr", "r");
       tr.appendChild(el("td", "", j.status));
       tr.appendChild(el("td", "", j.ref));
       tr.appendChild(el("td", "", j.property_name + (j.suburb ? " · " + j.suburb : "")));
       var issue = el("td", "", j.issue_text);
+      if(j.test) issue.appendChild(el("span", "chip", "TEST"));
       if(j.opt_out_kind) issue.appendChild(el("span", "chip" + (j.opt_out_kind === "yes" ? " warn" : ""), "Opt-out: " + j.opt_out_kind));
       if(j.opt_out_conflict) issue.appendChild(el("span", "chip warn", "Tabs disagree"));
       if(j.opt_out_conflict) issue.appendChild(el("div", "msg", "Property Database: " + (j.opt_out_raw || "(blank)") + ". Hub STAGING: " + (j.opt_out_hub_raw || "(blank)") + "."));
       if(j.review_reason) issue.appendChild(el("div", "msg", j.review_reason));
+      if(j.window_short) issue.appendChild(el("span", "chip warn", "Window unworkably short"));
+      if(j.unclaimed_alert) issue.appendChild(el("span", "chip warn", "Unclaimed alert"));
+      if(j.hh_status) issue.appendChild(el("span", "chip", "HomHero: " + j.hh_status));
+      if(j.similar && j.similar.length) issue.appendChild(el("span", "chip warn", "Similar open job"));
+      if(j.guest_approval_note) issue.appendChild(el("div", "msg", "Guest permission: " + j.guest_approval_note));
       tr.appendChild(issue);
-      tr.appendChild(el("td", "", j.trade || ""));
+      tr.appendChild(el("td", "", (j.trade || "") + (j.priority ? " · " + j.priority : "")));
       tr.appendChild(el("td", "", (j.due_mode || "") + " " + when(j.due_end)));
       tr.appendChild(el("td", "", j.tradie ? j.tradie.name : ""));
       tr.appendChild(el("td", "", j.tradie ? String(j.tradie.strike_count || 0) : ""));
@@ -133,15 +182,31 @@ tr.r{cursor:pointer} tr.r:hover td{background:#f8fbfb}
     var tr = el("tr", "detail"); var td = el("td"); td.colSpan = 8;
     var j = b.job;
     td.appendChild(el("p", "", j.issue_text));
-    td.appendChild(el("p", "msg", "Due " + (j.due_mode || "") + " · " + when(j.due_start) + " to " + when(j.due_end)));
+    td.appendChild(el("p", "msg", "Due " + (j.due_mode || "") + " · " + when(j.due_start) + " to " + when(j.due_end) + (j.priority ? " · " + j.priority : "")));
+    if(j.next_checkin_at) td.appendChild(el("p", "msg", "Next guest check-in " + when(j.next_checkin_at)));
+    if(j.window_short) td.appendChild(el("p", "err", "This attendance window is unworkably short."));
+    if(j.guest_approval) td.appendChild(el("p", "msg", "Guest permission" + (j.guest_approval_by ? " recorded by " + j.guest_approval_by : "") + ": " + (j.guest_approval_note || "note not recorded on this older job")));
+    if(j.closed_reason) td.appendChild(el("p", "msg", "Closed: " + j.closed_reason));
     if(j.photos && j.photos.length) td.appendChild(el("p", "msg", j.photos.length + " issue photo(s)"));
+    if(b.similar && b.similar.length){
+      td.appendChild(el("p", "err", "Similar job already open at this property. This is a warning, not a block."));
+      b.similar.forEach(function(s){ td.appendChild(el("div", "msg", [s.ref, s.status, s.issue_text].filter(Boolean).join(" · "))); });
+    }
+    if(!j.guest_approval && (j.due_mode === "urgent" || j.status === "needs_review")){
+      var gbox = el("div", "box");
+      gbox.appendChild(el("b", "", "Record guest permission"));
+      var gn = el("textarea"); gn.placeholder = "Who gave permission and how";
+      var gb = el("button", "btn", "Save guest permission"); gb.type = "button";
+      gb.onclick = function(e){ e.stopPropagation(); post("review", { id: j.id, guest_approval: true, guest_approval_note: gn.value }).then(load).catch(function(err){ say(err.message, true); }); };
+      gbox.appendChild(gn); gbox.appendChild(gb); td.appendChild(gbox);
+    }
     if(j.opt_out_kind === "yes" && !j.owner_email_confirmed){
       var box = el("div", "box");
       box.appendChild(el("b", "", "Confirm owner email before queueing"));
       box.appendChild(el("p", "msg", "qa_owner_contacts.email may belong to a different owner than the sheet. Check it, edit if needed, then confirm. Nothing is sent from here."));
       var em = el("input"); em.value = j.owner_email || ""; em.placeholder = "Owner email";
       var okb = el("button", "btn", "Confirm email and queue"); okb.type = "button";
-      okb.onclick = function(e){ e.stopPropagation(); post("confirm-owner-email", { id: j.id, email: em.value, confirmed: true }).then(load).catch(function(err){ $("msg").textContent = err.message; $("msg").className = "msg err"; }); };
+      okb.onclick = function(e){ e.stopPropagation(); post("confirm-owner-email", { id: j.id, email: em.value, confirmed: true }).then(load).catch(function(err){ say(err.message, true); }); };
       box.appendChild(em); box.appendChild(okb); td.appendChild(box);
     }
     if(j.opt_out_kind === "conditional" || j.opt_out_kind === "unknown"){
@@ -151,8 +216,11 @@ tr.r{cursor:pointer} tr.r:hover td{background:#f8fbfb}
       d2.onclick = function(e){ e.stopPropagation(); post("review", { id: j.id, opt_out_decision: "opt_out" }).then(load); };
       td.appendChild(d1); td.appendChild(d2);
     }
-    if(j.opt_out_kind === "no" || j.opt_out_state === "clear"){
-      var br = el("button", "btn", j.status === "broadcast_pending" ? "Approve broadcast" : "Broadcast"); br.type = "button";
+    var canBroadcast = (j.opt_out_kind === "no" || j.opt_out_state === "clear") && ["needs_review","broadcast_pending","reopened"].indexOf(j.status) >= 0;
+    if(canBroadcast){
+      var pending = j.status === "broadcast_pending";
+      var br = el("button", "btn", pending ? "Approve broadcast" : "Broadcast"); br.type = "button";
+      if(pending && !state.canApprove && !j.test) br.disabled = true;
       br.onclick = function(e){
         e.stopPropagation();
         post("match", { id: j.id }).then(function(m){
@@ -163,11 +231,50 @@ tr.r{cursor:pointer} tr.r:hover td{background:#f8fbfb}
             if(!pick) return;
             ids = pick.split(",").map(function(s){ return s.trim(); }).filter(Boolean);
           }
-          var route = j.status === "broadcast_pending" ? "approve-broadcast" : "broadcast";
+          var route = pending ? "approve-broadcast" : "broadcast";
           return post(route, { id: j.id, contractor_ids: ids });
-        }).then(load).catch(function(err){ $("msg").textContent = err.message; $("msg").className = "msg err"; });
+        }).then(load).catch(function(err){ say(err.message, true); });
       };
       td.appendChild(br);
+      if(pending && !state.canApprove && !j.test) td.appendChild(el("p", "msg", "Waiting for the configured broadcast approver."));
+    }
+    if(state.canManage || j.test){
+      var edit = el("div", "box");
+      edit.appendChild(el("b", "", "Change job"));
+      var trade = el("input"); trade.value = j.trade || ""; trade.placeholder = "Trade";
+      var pri = el("select");
+      ["urgent","high","normal","low"].forEach(function(p){ var o = el("option", "", p); o.value = p; if((j.priority || "normal") === p) o.selected = true; pri.appendChild(o); });
+      var due = el("input"); due.type = "datetime-local";
+      var save = el("button", "btn", "Save category, priority, deadline"); save.type = "button";
+      save.onclick = function(e){ e.stopPropagation(); post("edit-job", { id: j.id, trade: trade.value, priority: pri.value, due_end: due.value || undefined }).then(load).catch(function(err){ say(err.message, true); }); };
+      var co = el("select");
+      co.appendChild(el("option", "", "Reassign contractor"));
+      (state.contractors || []).forEach(function(c){ var o = el("option", "", c.name); o.value = c.id; co.appendChild(o); });
+      var re = el("button", "btn ghost", "Reassign"); re.type = "button";
+      re.onclick = function(e){ e.stopPropagation(); if(!co.value) return; post("reassign", { id: j.id, contractor_id: co.value }).then(load).catch(function(err){ say(err.message, true); }); };
+      var reason = el("input"); reason.placeholder = "Close reason";
+      var cl = el("button", "btn ghost", "Close job"); cl.type = "button";
+      cl.onclick = function(e){ e.stopPropagation(); post("close", { id: j.id, reason: reason.value }).then(load).catch(function(err){ say(err.message, true); }); };
+      edit.appendChild(trade); edit.appendChild(pri); edit.appendChild(due); edit.appendChild(save);
+      edit.appendChild(co); edit.appendChild(re); edit.appendChild(reason); edit.appendChild(cl);
+      td.appendChild(edit);
+    }
+    if(j.status === "awaiting_parts"){
+      var pbox = el("div", "box");
+      pbox.appendChild(el("b", "", "Revised deadline"));
+      if(j.proposed_due_end) pbox.appendChild(el("p", "msg", "Proposed " + when(j.proposed_due_end) + (j.proposed_due_by ? " by " + j.proposed_due_by : "") + ". Takes effect only after approval."));
+      var pd = el("input"); pd.type = "datetime-local";
+      var prop = el("button", "btn ghost", "Propose deadline"); prop.type = "button";
+      prop.onclick = function(e){ e.stopPropagation(); post("propose-deadline", { id: j.id, proposed_due_end: pd.value, note: j.parts_note || "" }).then(load).catch(function(err){ say(err.message, true); }); };
+      pbox.appendChild(pd); pbox.appendChild(prop);
+      if(j.proposed_due_end && (state.canApprove || j.test)){
+        var ap = el("button", "btn", "Approve deadline"); ap.type = "button";
+        ap.onclick = function(e){ e.stopPropagation(); post("approve-deadline", { id: j.id }).then(load).catch(function(err){ say(err.message, true); }); };
+        var rj = el("button", "btn ghost", "Reject deadline"); rj.type = "button";
+        rj.onclick = function(e){ e.stopPropagation(); post("reject-deadline", { id: j.id }).then(load).catch(function(err){ say(err.message, true); }); };
+        pbox.appendChild(ap); pbox.appendChild(rj);
+      }
+      td.appendChild(pbox);
     }
     var aud = el("ul");
     (b.audit || []).forEach(function(a){ aud.appendChild(el("li", "msg", when(a.at) + " · " + a.actor + " · " + a.action)); });
@@ -176,35 +283,62 @@ tr.r{cursor:pointer} tr.r:hover td{background:#f8fbfb}
     tr.appendChild(td); return tr;
   }
   function openJob(id){
-    post("job", { id: id }).then(function(b){ state.open = b; render(); }).catch(function(e){ $("msg").textContent = e.message; });
+    post("job", { id: id }).then(function(b){ state.open = b; render(); }).catch(function(e){ say(e.message, true); });
+  }
+  function loadKpis(){
+    post("kpis", { test: state.test }).then(function(j){
+      var k = j.kpis || {};
+      var host = $("kpiCards"); host.innerHTML = "";
+      [["Outstanding", k.outstanding], ["Median age (h)", k.outstandingAgeHours && k.outstandingAgeHours.median], ["Oldest (h)", k.outstandingAgeHours && k.outstandingAgeHours.oldest], ["Avg completion (h)", k.completionHoursAvg], ["Overdue", k.overdue], ["Completed", k.completed]].forEach(function(row){
+        var card = el("div", "kpi"); card.appendChild(el("span", "msg", row[0])); card.appendChild(el("b", "", row[1] == null ? "—" : String(row[1]))); host.appendChild(card);
+      });
+      var list = $("kpiContractors"); list.innerHTML = "";
+      (k.contractors || []).forEach(function(c){ list.appendChild(el("p", "msg", (c.name || "Contractor") + " · open " + c.open + " · completed " + c.completed + " · overdue " + c.overdue + " · strikes " + (c.strikes || 0))); });
+    }).catch(function(e){ say(e.message, true); });
   }
   function load(){
-    $("msg").className = "msg"; $("msg").textContent = "Loading...";
-    return post("board", { test: true }).then(function(j){
-      state.views = j.views || {}; state.contractors = j.contractors || [];
+    say("Loading...");
+    return post("board", { test: state.test }).then(function(j){
+      state.views = j.views || {}; state.contractors = j.contractors || []; state.alerts = j.alerts || [];
+      state.settings = j.settings || {}; state.canManage = !!j.can_manage; state.canApprove = !!j.can_approve_real || state.test;
       $("who").textContent = j.name || "";
       $("approve").checked = !j.settings || j.settings.broadcast_requires_approval !== false;
-      $("msg").textContent = "TEST- board. Delivery is off.";
-      setTabs(); render();
+      $("approve").disabled = !j.can_approve_real;
+      $("waitUrgent").value = (j.settings && j.settings.unclaimed_alert_urgent_minutes) || 30;
+      $("waitOther").value = (j.settings && j.settings.unclaimed_alert_minutes) || 240;
+      say((state.test ? "TEST board. " : "Real jobs. ") + "Delivery is off." + (j.settings && j.settings.approver_configured ? "" : " No broadcast approver is configured, so real-job approval stays held."));
+      setTabs(); renderAlerts(); render();
     }).catch(function(e){
-      $("msg").className = "msg err";
-      $("msg").textContent = e.message + " Staging function and tables are not live. This page is ready for when Ian approves deploy.";
+      say(e.message + " Staging function and tables are not live. This page is ready for when Ian approves deploy.", true);
       setTabs(); render();
     });
   }
-  $("seed").onclick = function(){ post("seed-test").then(load).catch(function(e){ $("msg").textContent = e.message; $("msg").className = "msg err"; }); };
-  $("intake").onclick = function(){ post("intake", { test: true }).then(function(j){ $("msg").textContent = "Imported " + (j.created || []).length; return load(); }).catch(function(e){ $("msg").textContent = e.message; }); };
-  $("tick").onclick = function(){ post("tick").then(function(j){ $("msg").textContent = "Reopened " + (j.reopened || []).length + ", reminders queued " + (j.reminders || 0); return load(); }); };
-  $("approve").onchange = function(){ post("settings-save", { broadcast_requires_approval: $("approve").checked }).catch(function(){}); };
+  $("scopeReal").onclick = function(){ setScope(false); };
+  $("scopeTest").onclick = function(){ setScope(true); };
+  $("seed").onclick = function(){ post("seed-test").then(function(){ setScope(true); }).catch(function(e){ say(e.message, true); }); };
+  $("intake").onclick = function(){ post("intake", { test: state.test }).then(function(j){ say("Imported " + (j.created || []).length); return load(); }).catch(function(e){ say(e.message, true); }); };
+  $("tick").onclick = function(){ post("tick").then(function(j){ say("Reopened " + (j.reopened || []).length + ", reminders queued " + (j.reminders || 0) + ", unclaimed alerts " + ((j.unclaimed_alerts || []).length)); return load(); }); };
+  $("approve").onchange = function(){ post("settings-save", { broadcast_requires_approval: $("approve").checked }).then(load).catch(function(e){ say(e.message, true); $("approve").checked = !$("approve").checked; }); };
+  $("saveWaits").onclick = function(){ post("settings-save", { unclaimed_alert_urgent_minutes: Number($("waitUrgent").value), unclaimed_alert_minutes: Number($("waitOther").value) }).then(load).catch(function(e){ say(e.message, true); }); };
+  function checkSimilar(){
+    if(!$("prop").value || !$("issue").value) return;
+    post("similar", { property: $("prop").value, issue: $("issue").value, test: $("createTest").checked }).then(function(j){
+      $("similarWarn").textContent = j.warning ? j.warning + " " + (j.similar || []).map(function(s){ return s.ref; }).join(", ") : "";
+    }).catch(function(){});
+  }
+  $("prop").onblur = checkSimilar; $("issue").onblur = checkSimilar;
   $("create").onclick = function(){
-    post("create", { property: $("prop").value, issue: $("issue").value, due_mode: $("mode").value || undefined, guest_approval: $("guest").checked, test: true })
-      .then(load).catch(function(e){ $("msg").textContent = e.message; $("msg").className = "msg err"; });
+    post("create", { property: $("prop").value, issue: $("issue").value, due_mode: $("mode").value || undefined, priority: $("priority").value, guest_approval: $("guest").checked, guest_approval_note: $("guestNote").value, test: $("createTest").checked })
+      .then(function(j){
+        if(j.warning) $("similarWarn").textContent = j.warning;
+        if($("createTest").checked !== state.test) setScope($("createTest").checked);
+        else return load();
+      }).catch(function(e){ say(e.message, true); });
   };
   setTabs(); render();
   post("login").then(function(j){ $("who").textContent = j.name || ""; return load(); }).catch(function(e){
     if(e && e.status === 403){ location.replace("./"); return; }
-    $("msg").className = "msg err";
-    $("msg").textContent = (e && e.message) || "FixCheck staging API is not reachable yet. Nothing was sent.";
+    say((e && e.message) || "FixCheck staging API is not reachable yet. Nothing was sent.", true);
     setTabs(); render();
   });
 })();

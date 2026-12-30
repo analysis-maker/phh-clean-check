@@ -554,3 +554,221 @@ export function reminderDue(acceptedAt: string, nowMs: number): boolean {
 export function isTestName(s: unknown): boolean {
   return /^TEST-/i.test(String(s ?? "")) || /\bTEST\b/.test(String(s ?? ""));
 }
+
+export const OPEN_JOB_STATUSES = [
+  "needs_review", "broadcast_pending", "broadcast", "assigned", "awaiting_parts", "overdue", "reopened",
+] as const;
+
+export function normaliseApprovers(raw: unknown): string[] {
+  const list = Array.isArray(raw) ? raw : [];
+  const out: string[] = [];
+  for (const item of list) {
+    const name = String(item ?? "").trim().toLowerCase();
+    if (name && !out.includes(name)) out.push(name);
+  }
+  return out;
+}
+
+export function isApprover(staffName: unknown, approvers: unknown): boolean {
+  const name = String(staffName ?? "").trim().toLowerCase();
+  if (!name) return false;
+  return normaliseApprovers(approvers).includes(name);
+}
+
+// Real jobs fail closed when no approver is configured. TEST jobs stay exercisable by any staff code.
+export function approvalGate(opts: {
+  test?: boolean;
+  staffName: string;
+  approvers: unknown;
+  action: "approve" | "manage" | "settings";
+}): { ok: true } | { ok: false; error: string } {
+  const approvers = normaliseApprovers(opts.approvers);
+  if (opts.action === "settings") {
+    if (!approvers.length) return { ok: false, error: "No broadcast approver is configured. Real-job approval stays on." };
+    if (!isApprover(opts.staffName, approvers)) return { ok: false, error: "Only a configured broadcast approver can change this setting." };
+    return { ok: true };
+  }
+  if (opts.test) return { ok: true };
+  if (!approvers.length) return { ok: false, error: "No broadcast approver is configured. Real jobs stay held." };
+  if (!isApprover(opts.staffName, approvers)) return { ok: false, error: "Only a configured broadcast approver can do this on a real job." };
+  return { ok: true };
+}
+
+export function guestNoteOk(note: unknown): { ok: true; note: string } | { ok: false; error: string } {
+  const text = String(note ?? "").replace(/[\u0000-\u001f]+/g, " ").trim();
+  if (text.length < 8) return { ok: false, error: "Record who gave guest permission and how." };
+  if (text.length > 300) return { ok: false, error: "Guest permission note is too long." };
+  return { ok: true, note: text };
+}
+
+export function parseDeadline(raw: unknown): string | null {
+  const s = String(raw ?? "").trim();
+  if (!s) return null;
+  const wall = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}):(\d{2})/.exec(s);
+  if (wall && !/[zZ]|[+-]\d{2}:?\d{2}$/.test(s)) return sydneyWallToIso(wall[1], Number(wall[2]), Number(wall[3]));
+  const n = Date.parse(s);
+  return isNaN(n) ? null : new Date(n).toISOString();
+}
+
+function issueTokens(text: string): string[] {
+  return String(text ?? "").toLowerCase().replace(/[^a-z0-9\s]+/g, " ").split(/\s+/).filter((w) => w.length >= 4);
+}
+
+export function similarOpenJobs<T extends {
+  id?: string;
+  property_key?: string | null;
+  property_name?: string | null;
+  trade?: string | null;
+  issue_text?: string | null;
+  status?: string | null;
+}>(job: {
+  id?: string;
+  property_key?: string | null;
+  property_name?: string | null;
+  trade?: string | null;
+  issue_text?: string | null;
+  status?: string | null;
+}, others: T[]): T[] {
+  const key = String(job.property_key ?? "").trim();
+  const name = String(job.property_name ?? "").trim().toLowerCase();
+  const tokens = new Set(issueTokens(String(job.issue_text ?? "")));
+  return others.filter((other) => {
+    if (job.id && other.id === job.id) return false;
+    if (!OPEN_JOB_STATUSES.includes(String(other.status ?? "") as typeof OPEN_JOB_STATUSES[number])) return false;
+    const sameProperty = (key && String(other.property_key ?? "") === key)
+      || (!!name && String(other.property_name ?? "").trim().toLowerCase() === name);
+    if (!sameProperty) return false;
+    if (job.trade && other.trade && job.trade === other.trade) return true;
+    const otherTokens = issueTokens(String(other.issue_text ?? ""));
+    if (!tokens.size || !otherTokens.length) return false;
+    const hit = otherTokens.filter((t) => tokens.has(t)).length;
+    return hit >= 2 || hit / Math.max(tokens.size, otherTokens.length) >= 0.4;
+  });
+}
+
+export function nextCheckinMs(nowMs: number, propertyId: string, stays: StayRow[], cleans: CleanRow[]): number | null {
+  const pid = String(propertyId ?? "");
+  let best: number | null = null;
+  const consider = (ms: number | null) => {
+    if (ms == null || ms <= nowMs) return;
+    if (best == null || ms < best) best = ms;
+  };
+  for (const s of stays) {
+    if (pid && String(s.property_id ?? "") !== pid) continue;
+    consider(parseStayMs(s.arrival_at ?? null));
+  }
+  for (const c of cleans) {
+    if (pid && String(c.property_id ?? "") !== pid) continue;
+    consider(parseStayMs(c.next_arrival_at ?? null));
+  }
+  return best;
+}
+
+export function capAttendanceWindow(opts: {
+  start: string;
+  end: string;
+  mode: DueMode;
+  guestApproval: boolean;
+  nextCheckinMs: number | null;
+  nowMs: number;
+  shortMinutes?: number;
+}): { start: string; end: string; capped: boolean; windowShort: boolean; nextCheckinAt: string | null; labelSuffix: string } {
+  const shortMs = Math.max(15, Number(opts.shortMinutes) || 60) * 60000;
+  const nextIso = opts.nextCheckinMs != null ? new Date(opts.nextCheckinMs).toISOString() : null;
+  let startMs = Date.parse(opts.start);
+  let endMs = Date.parse(opts.end);
+  let capped = false;
+  const urgentException = opts.mode === "urgent" && opts.guestApproval;
+  if (!urgentException && opts.nextCheckinMs != null && endMs > opts.nextCheckinMs) {
+    endMs = opts.nextCheckinMs;
+    capped = true;
+    if (startMs >= endMs) startMs = Math.min(startMs, opts.nowMs);
+  }
+  const span = endMs - Math.max(opts.nowMs, startMs);
+  const windowShort = opts.mode !== "urgent" && (endMs <= opts.nowMs || span < shortMs);
+  return {
+    start: new Date(startMs).toISOString(),
+    end: new Date(endMs).toISOString(),
+    capped,
+    windowShort,
+    nextCheckinAt: nextIso,
+    labelSuffix: capped ? " Window ends before the next guest check-in." : (windowShort ? " Window is unworkably short." : ""),
+  };
+}
+
+export function unclaimedWaitMinutes(dueMode: string | null | undefined, urgentMinutes: unknown, otherMinutes: unknown): number {
+  const urgent = Math.max(1, Number(urgentMinutes) || 30);
+  const other = Math.max(1, Number(otherMinutes) || 240);
+  return dueMode === "urgent" ? urgent : other;
+}
+
+export function unclaimedPeriodKey(jobId: string, broadcastAt: string | null | undefined): string {
+  return `unclaimed:${jobId}:${broadcastAt || "none"}`;
+}
+
+export function unclaimedAlertDue(job: {
+  status?: string | null;
+  claimed_by?: string | null;
+  broadcast_at?: string | null;
+  due_mode?: string | null;
+}, nowMs: number, urgentMinutes: unknown, otherMinutes: unknown): boolean {
+  if (job.status !== "broadcast" || job.claimed_by) return false;
+  if (!job.broadcast_at) return false;
+  const started = Date.parse(job.broadcast_at);
+  if (isNaN(started)) return false;
+  return nowMs - started >= unclaimedWaitMinutes(job.due_mode, urgentMinutes, otherMinutes) * 60000;
+}
+
+export function reopenOfferIds(matchIds: string[], missedBy: string | null | undefined): string[] {
+  const skip = String(missedBy ?? "");
+  return [...new Set(matchIds.filter((id) => id && id !== skip))];
+}
+
+export function reopenNextStatus(requiresApproval: boolean): "broadcast_pending" | "broadcast" {
+  return requiresApproval ? "broadcast_pending" : "broadcast";
+}
+
+export function offerRoundKey(jobId: string, contractorId: string, reopenCount: number): string {
+  return reopenCount > 0 ? `broadcast:${jobId}:${contractorId}:r${reopenCount}` : `broadcast:${jobId}:${contractorId}`;
+}
+
+export function buildKpis(jobs: Array<{
+  status?: string | null;
+  created_at?: string | null;
+  completed_at?: string | null;
+  due_end?: string | null;
+  claimed_by?: string | null;
+  test?: boolean;
+}>, nowMs: number): {
+  outstanding: number;
+  outstandingAgeHours: { median: number | null; oldest: number | null };
+  completed: number;
+  completionHoursAvg: number | null;
+  overdue: number;
+  contractors: Array<{ id: string; open: number; completed: number; overdue: number }>;
+} {
+  const open = jobs.filter((j) => OPEN_JOB_STATUSES.includes(String(j.status ?? "") as typeof OPEN_JOB_STATUSES[number]));
+  const ages = open.map((j) => (nowMs - Date.parse(String(j.created_at ?? ""))) / 3600000).filter((n) => Number.isFinite(n) && n >= 0).sort((a, b) => a - b);
+  const done = jobs.filter((j) => j.status === "completed" && j.created_at && j.completed_at);
+  const completion = done.map((j) => (Date.parse(String(j.completed_at)) - Date.parse(String(j.created_at))) / 3600000).filter((n) => Number.isFinite(n) && n >= 0);
+  const overdue = jobs.filter((j) => isOverdue(nowMs, j.due_end, String(j.status ?? ""))).length;
+  const by = new Map<string, { id: string; open: number; completed: number; overdue: number }>();
+  for (const j of jobs) {
+    const id = String(j.claimed_by ?? "");
+    if (!id) continue;
+    const row = by.get(id) ?? { id, open: 0, completed: 0, overdue: 0 };
+    if (j.status === "completed") row.completed++;
+    else if (OPEN_JOB_STATUSES.includes(String(j.status ?? "") as typeof OPEN_JOB_STATUSES[number])) row.open++;
+    if (isOverdue(nowMs, j.due_end, String(j.status ?? ""))) row.overdue++;
+    by.set(id, row);
+  }
+  const mid = ages.length ? ages[Math.floor((ages.length - 1) / 2)] : null;
+  return {
+    outstanding: open.length,
+    outstandingAgeHours: { median: mid == null ? null : Math.round(mid * 10) / 10, oldest: ages.length ? Math.round(ages[ages.length - 1] * 10) / 10 : null },
+    completed: done.length,
+    completionHoursAvg: completion.length ? Math.round((completion.reduce((a, b) => a + b, 0) / completion.length) * 10) / 10 : null,
+    overdue,
+    contractors: [...by.values()],
+  };
+}

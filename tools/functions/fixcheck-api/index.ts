@@ -6,16 +6,19 @@
 // Staff (qa_staff_codes), POST JSON {code, ...}:
 //   /login /board /job /create /review /confirm-owner-email /match /broadcast /approve-broadcast
 //   /intake /seed-test /settings /settings-save /audit /photo-url /tick
+//   /edit-job /reassign /close /propose-deadline /approve-deadline /reject-deadline /kpis /similar
 // Tradie (fixcheck_tradie_codes):
 //   /tradie-login /tradie-jobs /tradie-accept /tradie-parts /tradie-release /tradie-complete /tradie-upload
 // n8n (header x-sync-key), still no send:
 //   /intake-hk /tick-overdue /tick-reminders /outbox-pending /outbox-claim /outbox-result
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import {
-  broadcastCopy, categoriseTrade, dueWindow, hhJobId, inferDueMode, isOverdue, isTestName,
-  locationConfidence, matchPlan, missKey, needsReview, occupancyAt, outboxDeliverable, ownerEmailForQueue,
-  pendingOutboxRows, reminderDue, routeOptOut, shouldReopen, shouldStrike,
-  stripAccess, suburbOf, type Contractor, type DueMode,
+  approvalGate, broadcastCopy, buildKpis, capAttendanceWindow, categoriseTrade, dueWindow, guestNoteOk,
+  hhJobId, inferDueMode, isOverdue, isTestName, locationConfidence, matchPlan, missKey, needsReview,
+  nextCheckinMs, occupancyAt, offerRoundKey, outboxDeliverable, ownerEmailForQueue, parseDeadline,
+  pendingOutboxRows, reminderDue, reopenNextStatus, reopenOfferIds, routeOptOut, shouldReopen, shouldStrike,
+  similarOpenJobs, stripAccess, suburbOf, unclaimedAlertDue, unclaimedPeriodKey,
+  type Contractor, type DueMode,
 } from "./logic.ts";
 
 const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
@@ -59,6 +62,23 @@ async function tradie(code: unknown) {
 async function setting(key: string, fallback: unknown) {
   const { data } = await sb.from("fixcheck_settings").select("value").eq("key", key).maybeSingle();
   return data?.value ?? fallback;
+}
+
+async function pilotSettings() {
+  return {
+    broadcast_requires_approval: (await setting("broadcast_requires_approval", true)) !== false,
+    delivery_enabled: (await setting("delivery_enabled", false)) === true,
+    slack_channel: await setting("slack_channel", null),
+    broadcast_approver_names: await setting("broadcast_approver_names", []),
+    unclaimed_alert_urgent_minutes: Number(await setting("unclaimed_alert_urgent_minutes", 30)) || 30,
+    unclaimed_alert_minutes: Number(await setting("unclaimed_alert_minutes", 240)) || 240,
+    window_short_minutes: Number(await setting("window_short_minutes", 60)) || 60,
+    unclaimed_alert_to: await setting("unclaimed_alert_to", null),
+  };
+}
+
+function gate(who: { name: string }, job: { test?: boolean } | null, approvers: unknown, action: "approve" | "manage" | "settings") {
+  return approvalGate({ test: !!job?.test, staffName: who.name, approvers, action });
 }
 
 async function audit(jobId: string | null, actor: string, action: string, detail: Record<string, unknown> = {}) {
@@ -132,10 +152,12 @@ async function openJob(input: {
   due_mode?: DueMode | null;
   guest_approval?: boolean;
   guest_approval_by?: string | null;
+  guest_approval_note?: string | null;
   created_by: string;
   test?: boolean;
   ownerOverride?: any;
   hh_job_id?: number | null;
+  priority?: string | null;
 }) {
   if (input.source_key) {
     const { data: had } = await sb.from("fixcheck_jobs").select("id, ref, status").eq("source_key", input.source_key).maybeSingle();
@@ -149,7 +171,15 @@ async function openJob(input: {
   const { stays, cleans } = await staysAndCleans(snap.property_id);
   const occ = occupancyAt(Date.now(), String(snap.property_id ?? ""), stays, cleans);
   const mode: DueMode = input.due_mode || inferDueMode(!!input.urgent, occ.occupied);
-  const due = dueWindow({ mode, nowMs: Date.now(), propertyId: String(snap.property_id ?? ""), stays, cleans });
+  const nowMs = Date.now();
+  const rawDue = dueWindow({ mode, nowMs, propertyId: String(snap.property_id ?? ""), stays, cleans });
+  const settings = await pilotSettings();
+  const capped = capAttendanceWindow({
+    start: rawDue.start, end: rawDue.end, mode, guestApproval: !!input.guest_approval,
+    nextCheckinMs: nextCheckinMs(nowMs, String(snap.property_id ?? ""), stays, cleans),
+    nowMs, shortMinutes: settings.window_short_minutes,
+  });
+  const due = { ...rawDue, start: capped.start, end: capped.end, label: rawDue.label + capped.labelSuffix };
   const review = needsReview({ tradeConfidence: trade.confidence, locationConfidence: loc, optOut: opt.state, optOutKind: opt.kind });
   let status = "needs_review";
   let review_reason: string | null = opt.reason;
@@ -178,16 +208,21 @@ async function openJob(input: {
     due_mode: mode, due_start: due.start, due_end: due.end,
     guest_approval: !!input.guest_approval, guest_approval_by: input.guest_approval ? (input.guest_approval_by ?? input.created_by) : null,
     guest_approval_at: input.guest_approval ? new Date().toISOString() : null,
+    guest_approval_note: input.guest_approval ? (input.guest_approval_note ?? null) : null,
     status, opt_out_state: opt.state, opt_out_kind: opt.kind, opt_out_raw: opt.raw, opt_out_note: opt.note,
     opt_out_hub_raw: opt.hubValue, opt_out_conflict: !!opt.conflict,
     opt_out_exceptions: opt.exceptions, owner_email: opt.email, owner_email_confirmed: false,
     review_reason, hh_job_id: input.hh_job_id ?? null,
+    priority: input.priority && ["urgent", "high", "normal", "low"].includes(input.priority) ? input.priority : (mode === "urgent" ? "urgent" : "normal"),
+    window_short: capped.windowShort, next_checkin_at: capped.nextCheckinAt,
     test: !!input.test || isTestName(input.property_name), created_by: input.created_by,
   };
   const { data: job, error } = await sb.from("fixcheck_jobs").insert(row).select("*").maybeSingle();
   if (error) throw new Error(error.message);
-  await audit(job.id, input.created_by, "created", { status, opt: opt.kind, trade: trade.trade, due: due.label, emailQueued: false });
-  return { job, duplicate: false, due };
+  await audit(job.id, input.created_by, "created", { status, opt: opt.kind, trade: trade.trade, due: due.label, window_short: capped.windowShort, emailQueued: false });
+  const { data: open } = await sb.from("fixcheck_jobs").select("id, ref, property_key, property_name, trade, issue_text, status").eq("test", row.test).in("status", ["needs_review", "broadcast_pending", "broadcast", "assigned", "awaiting_parts", "overdue", "reopened"]);
+  const similar = similarOpenJobs(job, open ?? []).map((j: any) => ({ id: j.id, ref: j.ref, status: j.status, trade: j.trade, issue_text: j.issue_text }));
+  return { job, duplicate: false, due, similar };
 }
 
 async function jobBundle(id: string) {
@@ -243,25 +278,120 @@ async function intakeHousekeeper(actor: string, testOnly: boolean) {
   return created;
 }
 
+async function notifyTakenBack(job: any, contractorId: string | null, reason: string) {
+  if (!contractorId) return;
+  const { data: co } = await sb.from("fixcheck_contractors").select("email, name").eq("id", contractorId).maybeSingle();
+  await queueOutbox({
+    idempotency_key: `taken-back:${job.id}:${contractorId}:${job.claimed_at || job.miss_key || "open"}`,
+    channel: "email", kind: "tradie_taken_back", to_addr: co?.email ?? null,
+    subject: `FixCheck ${job.ref} taken back`,
+    body: `${co?.name || "Tradie"}, job ${job.ref} at ${job.property_name} has been taken back (${reason}). Queued only; nothing was sent.`,
+    job_id: job.id, test: job.test,
+  });
+}
+
+async function offerJob(job: any, actor: string, contractorIds: string[] | null) {
+  const pool = (await contractors()).filter((c: any) => job.test ? c.test : !c.test);
+  const plan = matchPlan(String(job.trade ?? ""), String(job.suburb ?? ""), pool);
+  const picked = contractorIds ?? [];
+  let use = plan.matches;
+  if (picked.length) use = pool.filter((c) => picked.includes(c.id));
+  const allowed = reopenOfferIds(use.map((c) => c.id), job.missed_by);
+  use = use.filter((c) => allowed.includes(c.id));
+  if (!use.length) return { ok: false as const, needsManualPick: true, tradeMatches: plan.tradeMatches.filter((c) => c.id !== job.missed_by) };
+  const reopenCount = Number(job.reopen_count) || 0;
+  const copy = broadcastCopy({ trade: job.trade, issue_text: job.issue_text, property_name: job.property_name, suburb: job.suburb, due_label: `${job.due_mode} ${job.due_end}`, photos: job.photos });
+  await sb.from("fixcheck_offers").update({ status: "expired" }).eq("job_id", job.id).in("status", ["offered", "accepted", "lost", "released"]);
+  for (const c of use) {
+    await sb.from("fixcheck_offers").upsert({ job_id: job.id, contractor_id: c.id, status: "offered" }, { onConflict: "job_id,contractor_id" });
+    await queueOutbox({
+      idempotency_key: offerRoundKey(job.id, c.id, reopenCount),
+      channel: "email", kind: "tradie_broadcast", to_addr: c.email ?? null,
+      subject: copy.subject, body: copy.body, payload: { trade: job.trade, suburb: job.suburb, photos: job.photos, ref: job.ref, reopen: reopenCount },
+      job_id: job.id, test: job.test,
+    });
+  }
+  const slack = await setting("slack_channel", null);
+  await queueOutbox({
+    idempotency_key: reopenCount > 0 ? `broadcast-slack:${job.id}:r${reopenCount}` : `broadcast-slack:${job.id}`,
+    channel: "slack", kind: "slack_broadcast", to_addr: slack ? String(slack) : null,
+    subject: copy.subject, body: copy.body, payload: { channel: slack, undecided: !slack },
+    job_id: job.id, test: job.test,
+  });
+  const now = new Date().toISOString();
+  await sb.from("fixcheck_jobs").update({
+    status: "broadcast", broadcast_at: now, unclaimed_alert_key: null, claimed_by: null, claimed_at: null, updated_at: now,
+  }).eq("id", job.id);
+  await audit(job.id, actor, "broadcast", { tradies: use.map((c) => c.name), excluded: job.missed_by ?? null, reopen: reopenCount, sent: false });
+  return { ok: true as const, offered: use.length };
+}
+
 async function runOverdue(actor: string) {
   const now = Date.now();
+  const settings = await pilotSettings();
   const { data: jobs } = await sb.from("fixcheck_jobs").select("*").in("status", ["broadcast", "assigned", "reopened"]);
   const reopened: string[] = [];
   for (const j of jobs ?? []) {
-    if (!shouldReopen(j, now)) continue;
-    const key = missKey(j);
-    if (shouldStrike(j)) {
+    const stuck = j.status === "reopened" && !j.claimed_by && !(Number(j.reopen_count) > 0);
+    if (!stuck && !shouldReopen(j, now)) continue;
+    const key = stuck ? (j.miss_key || missKey(j)) : missKey(j);
+    let missedBy = j.claimed_by ? String(j.claimed_by) : (j.missed_by ? String(j.missed_by) : null);
+    if (stuck && !missedBy) {
+      const { data: last } = await sb.from("fixcheck_claims").select("contractor_id").eq("job_id", j.id).order("claimed_at", { ascending: false }).limit(1).maybeSingle();
+      missedBy = last?.contractor_id ? String(last.contractor_id) : null;
+    }
+    if (!stuck && shouldStrike(j)) {
       const { data: co } = await sb.from("fixcheck_contractors").select("strike_count, name").eq("id", j.claimed_by).maybeSingle();
       const strikes = (Number(co?.strike_count) || 0) + 1;
       await sb.from("fixcheck_contractors").update({ strike_count: strikes }).eq("id", j.claimed_by);
       await audit(j.id, actor, "strike", { contractor: co?.name, strikes, warn: strikes >= 3, miss_key: key });
     }
-    await sb.from("fixcheck_jobs").update({ status: "reopened", claimed_by: null, claimed_at: null, miss_key: key, updated_at: new Date().toISOString() }).eq("id", j.id);
+    if (!stuck && missedBy) await notifyTakenBack(j, missedBy, "not done by the due window");
     await sb.from("fixcheck_claims").update({ released_at: new Date().toISOString() }).eq("job_id", j.id).is("released_at", null);
-    await audit(j.id, actor, "reopened", { reason: "Not done by due window" });
+    const reopenCount = (Number(j.reopen_count) || 0) + 1;
+    const next = reopenNextStatus(settings.broadcast_requires_approval);
+    await sb.from("fixcheck_jobs").update({
+      status: next === "broadcast_pending" ? "broadcast_pending" : "reopened",
+      claimed_by: null, claimed_at: null, miss_key: key, missed_by: missedBy, reopen_count: reopenCount,
+      review_reason: next === "broadcast_pending" ? "Reopened after a missed window. Approve the rebroadcast." : "Reopened after a missed window.",
+      updated_at: new Date().toISOString(),
+    }).eq("id", j.id);
+    await audit(j.id, actor, "reopened", { reason: "Not done by due window", missed_by: missedBy, approval: settings.broadcast_requires_approval });
+    if (next === "broadcast") {
+      const fresh = { ...j, missed_by: missedBy, reopen_count: reopenCount, claimed_by: null };
+      const offered = await offerJob(fresh, actor, null);
+      if (!offered.ok) {
+        await sb.from("fixcheck_jobs").update({ status: "reopened", review_reason: "Reopened. No matching contractor left to offer. Pick tradies manually.", updated_at: new Date().toISOString() }).eq("id", j.id);
+      }
+    }
     reopened.push(j.ref);
   }
   return { reopened };
+}
+
+async function runUnclaimedAlerts(actor: string) {
+  const now = Date.now();
+  const settings = await pilotSettings();
+  const { data: jobs } = await sb.from("fixcheck_jobs").select("*").eq("status", "broadcast").is("claimed_by", null);
+  const alerts: string[] = [];
+  for (const j of jobs ?? []) {
+    const started = j.broadcast_at || j.updated_at;
+    if (!unclaimedAlertDue({ ...j, broadcast_at: started }, now, settings.unclaimed_alert_urgent_minutes, settings.unclaimed_alert_minutes)) continue;
+    const key = unclaimedPeriodKey(j.id, started);
+    if (j.unclaimed_alert_key === key) continue;
+    await queueOutbox({
+      idempotency_key: key,
+      channel: "email", kind: "unclaimed_alert",
+      to_addr: settings.unclaimed_alert_to ? String(settings.unclaimed_alert_to) : null,
+      subject: `Unclaimed FixCheck ${j.ref}`,
+      body: `Job ${j.ref} at ${j.property_name} has sat unclaimed since ${started}. Queued only; nothing was sent.`,
+      job_id: j.id, test: j.test,
+    });
+    await sb.from("fixcheck_jobs").update({ unclaimed_alert_key: key, broadcast_at: j.broadcast_at || started }).eq("id", j.id);
+    await audit(j.id, actor, "unclaimed_alert", { key, sent: false });
+    alerts.push(j.ref);
+  }
+  return { alerts };
 }
 
 async function runReminders(actor: string) {
@@ -280,8 +410,9 @@ async function runReminders(actor: string) {
     });
     reminders++;
   }
-  await audit(null, actor, "tick_reminders", { reminders });
-  return { reminders };
+  const unclaimed = await runUnclaimedAlerts(actor);
+  await audit(null, actor, "tick_reminders", { reminders, unclaimed: unclaimed.alerts.length });
+  return { reminders, unclaimed_alerts: unclaimed.alerts };
 }
 
 async function signedOutboxRow(row: any) {
@@ -371,7 +502,7 @@ Deno.serve(async (req) => {
         const { data: offers } = await sb.from("fixcheck_offers").select("job_id, status").eq("contractor_id", cid).in("status", ["offered", "accepted"]);
         const ids = [...new Set((offers ?? []).map((o: any) => o.job_id))];
         const { data: jobs } = ids.length ? await sb.from("fixcheck_jobs").select("*").in("id", ids) : { data: [] as any[] };
-        const open = (jobs ?? []).filter((j: any) => j.status === "broadcast" || j.claimed_by === cid);
+        const open = (jobs ?? []).filter((j: any) => (j.status === "broadcast" && j.missed_by !== cid) || j.claimed_by === cid);
         return json({ ok: true, name: who.name, strikes: who.contractor.strike_count, jobs: open.map((j: any) => ({
           id: j.id, ref: j.ref, property_name: j.property_name, suburb: j.suburb, trade: j.trade, issue_text: j.issue_text,
           due_mode: j.due_mode, due_start: j.due_start, due_end: j.due_end, status: j.status, photos: j.photos,
@@ -380,8 +511,10 @@ Deno.serve(async (req) => {
       }
       if (route === "tradie-accept") {
         const id = String(body.id ?? "");
-        const { data: offer } = await sb.from("fixcheck_offers").select("id").eq("job_id", id).eq("contractor_id", cid).maybeSingle();
-        if (!offer) return fail("This job was not offered to you.", 403);
+        const { data: offer } = await sb.from("fixcheck_offers").select("id, status").eq("job_id", id).eq("contractor_id", cid).maybeSingle();
+        if (!offer || offer.status !== "offered") return fail("This job was not offered to you.", 403);
+        const { data: pending } = await sb.from("fixcheck_jobs").select("missed_by, status").eq("id", id).maybeSingle();
+        if (pending?.missed_by === cid) return fail("This job was taken back after a missed window.", 403);
         const parts = body.parts === true;
         const { data: claimed, error } = await sb.rpc("fixcheck_claim_job", { p_job: id, p_contractor: cid, p_parts: parts, p_note: clean(body.parts_note, 500) });
         if (error) return fail(error.message.includes("already_claimed") ? "Someone else accepted this job first." : "Could not accept.", 409);
@@ -400,9 +533,16 @@ Deno.serve(async (req) => {
         const id = String(body.id ?? "");
         const { data: job } = await sb.from("fixcheck_jobs").select("*").eq("id", id).eq("claimed_by", cid).maybeSingle();
         if (!job) return fail("Not your job.", 403);
-        await sb.from("fixcheck_jobs").update({ status: "awaiting_parts", parts_note: clean(body.note, 500), updated_at: new Date().toISOString() }).eq("id", id);
-        await audit(id, who.name, "awaiting_parts", { note: clean(body.note, 500) });
-        return json({ ok: true });
+        const proposed = parseDeadline(body.proposed_due_end);
+        const patch: any = { status: "awaiting_parts", parts_note: clean(body.note, 500), updated_at: new Date().toISOString() };
+        if (proposed) {
+          patch.proposed_due_end = proposed;
+          patch.proposed_due_by = who.name;
+          patch.proposed_due_note = clean(body.note, 500) || "Parts delay";
+        }
+        await sb.from("fixcheck_jobs").update(patch).eq("id", id);
+        await audit(id, who.name, "awaiting_parts", { note: clean(body.note, 500), proposed_due_end: proposed });
+        return json({ ok: true, proposed: !!proposed });
       }
       if (route === "tradie-release") {
         const id = String(body.id ?? "");
@@ -454,19 +594,44 @@ Deno.serve(async (req) => {
     const who = await staff(body.code);
     if (!who) return fail("That code is not right.", 403);
 
-    if (route === "login") return json({ ok: true, name: who.name, view: who.view, admin: who.admin });
+    if (route === "login") {
+      const settings = await pilotSettings();
+      return json({
+        ok: true, name: who.name, view: who.view, admin: who.admin,
+        can_approve_real: approvalGate({ test: false, staffName: who.name, approvers: settings.broadcast_approver_names, action: "approve" }).ok,
+        approver_configured: Array.isArray(settings.broadcast_approver_names) && settings.broadcast_approver_names.length > 0,
+      });
+    }
 
     if (route === "board") {
       const test = body.test === true;
-      let q = sb.from("fixcheck_jobs").select("*").order("created_at", { ascending: false }).limit(400);
-      if (test) q = q.eq("test", true);
-      const { data: jobs, error } = await q;
+      const settings = await pilotSettings();
+      await runUnclaimedAlerts(who.name);
+      const { data: jobs, error } = await sb.from("fixcheck_jobs").select("*").eq("test", test).order("created_at", { ascending: false }).limit(500);
       if (error) return fail("FixCheck tables are not applied yet. " + error.message, 500);
-      const { data: cos } = await sb.from("fixcheck_contractors").select("id, name, strike_count, trades, areas, test");
+      const { data: cos } = await sb.from("fixcheck_contractors").select("id, name, strike_count, trades, areas, test").eq("test", test);
       const cmap = new Map((cos ?? []).map((c: any) => [c.id, c]));
+      const hhIds = [...new Set((jobs ?? []).map((j: any) => j.hh_job_id).filter(Boolean))];
+      const hhStatus = new Map<number, string>();
+      if (hhIds.length) {
+        const { data: hh } = await sb.from("qa_maint_jobs").select("job_id, status").in("job_id", hhIds);
+        for (const row of hh ?? []) hhStatus.set(Number(row.job_id), String(row.status ?? ""));
+      }
       const views: Record<string, any[]> = { needs_review: [], broadcast: [], assigned: [], awaiting_parts: [], overdue: [], completed: [], opted_out: [] };
+      const alerts: any[] = [];
       for (const j of jobs ?? []) {
-        const card = { ...j, tradie: j.claimed_by ? cmap.get(j.claimed_by) ?? null : null, overdue: isOverdue(Date.now(), j.due_end, j.status) };
+        const similar = similarOpenJobs(j, jobs ?? []).map((s: any) => ({ id: s.id, ref: s.ref, status: s.status, trade: s.trade }));
+        const started = j.broadcast_at || j.updated_at;
+        const unclaimed = unclaimedAlertDue({ ...j, broadcast_at: started }, Date.now(), settings.unclaimed_alert_urgent_minutes, settings.unclaimed_alert_minutes);
+        const card = {
+          ...j,
+          tradie: j.claimed_by ? cmap.get(j.claimed_by) ?? null : null,
+          overdue: isOverdue(Date.now(), j.due_end, j.status),
+          similar,
+          unclaimed_alert: unclaimed,
+          hh_status: j.hh_job_id ? hhStatus.get(Number(j.hh_job_id)) ?? null : null,
+        };
+        if (unclaimed) alerts.push({ id: j.id, ref: j.ref, property_name: j.property_name, due_mode: j.due_mode, broadcast_at: started });
         if (j.status === "needs_review" || j.status === "broadcast_pending") views.needs_review.push(card);
         else if (j.status === "broadcast") views.broadcast.push(card);
         else if (j.status === "assigned") views.assigned.push(card);
@@ -475,19 +640,30 @@ Deno.serve(async (req) => {
         else if (j.status === "completed" || j.status === "closed") views.completed.push(card);
         else if (j.status === "opted_out" || (j.opt_out_kind === "yes" && j.owner_email_confirmed)) views.opted_out.push(card);
       }
-      const settings = {
-        broadcast_requires_approval: (await setting("broadcast_requires_approval", true)) !== false,
-        delivery_enabled: (await setting("delivery_enabled", false)) === true,
-        slack_channel: await setting("slack_channel", null),
-      };
-      return json({ ok: true, name: who.name, views, settings, contractors: cos ?? [] });
+      return json({
+        ok: true, name: who.name, scope: test ? "test" : "real", views, alerts,
+        settings: {
+          broadcast_requires_approval: settings.broadcast_requires_approval,
+          delivery_enabled: settings.delivery_enabled,
+          slack_channel: settings.slack_channel,
+          unclaimed_alert_urgent_minutes: settings.unclaimed_alert_urgent_minutes,
+          unclaimed_alert_minutes: settings.unclaimed_alert_minutes,
+          window_short_minutes: settings.window_short_minutes,
+          approver_configured: Array.isArray(settings.broadcast_approver_names) && settings.broadcast_approver_names.length > 0,
+        },
+        can_approve_real: approvalGate({ test: false, staffName: who.name, approvers: settings.broadcast_approver_names, action: "approve" }).ok,
+        can_manage: test || approvalGate({ test: false, staffName: who.name, approvers: settings.broadcast_approver_names, action: "manage" }).ok,
+        contractors: cos ?? [],
+      });
     }
 
     if (route === "job") {
       const bundle = await jobBundle(String(body.id ?? ""));
       if (!bundle) return fail("Not found.", 404);
+      const { data: open } = await sb.from("fixcheck_jobs").select("id, ref, property_key, property_name, trade, issue_text, status").eq("test", !!bundle.job.test).in("status", ["needs_review", "broadcast_pending", "broadcast", "assigned", "awaiting_parts", "overdue", "reopened"]);
+      const similar = similarOpenJobs(bundle.job, open ?? []).map((s: any) => ({ id: s.id, ref: s.ref, status: s.status, trade: s.trade, issue_text: s.issue_text }));
       const paths = [...(bundle.job.photos ?? []), ...(bundle.attachments ?? []).map((a: any) => a.path)];
-      return json({ ok: true, ...bundle, signed: await signedPhotos(paths) });
+      return json({ ok: true, ...bundle, similar, signed: await signedPhotos(paths) });
     }
 
     if (route === "create") {
@@ -495,13 +671,20 @@ Deno.serve(async (req) => {
       const issue = clean(body.issue, 4000);
       if (!property || !issue) return fail("Add the property and the issue.");
       if (body.due_mode === "urgent" && body.guest_approval !== true) return fail("Urgent jobs need guest approval recorded.");
+      let guestNote: string | null = null;
+      if (body.guest_approval === true) {
+        const note = guestNoteOk(body.guest_approval_note);
+        if (!note.ok) return fail(note.error);
+        guestNote = note.note;
+      }
       const r = await openJob({
         source: "staff", property_name: property, property_id: body.property_id ?? null, issue_text: issue,
         photos: Array.isArray(body.photos) ? body.photos : [], urgent: body.due_mode === "urgent",
         due_mode: ["urgent", "occupied", "vacant"].includes(body.due_mode) ? body.due_mode : null,
-        guest_approval: body.guest_approval === true, guest_approval_by: who.name, created_by: who.name, test: body.test === true,
+        guest_approval: body.guest_approval === true, guest_approval_by: who.name, guest_approval_note: guestNote,
+        created_by: who.name, test: body.test === true, priority: body.priority ?? null,
       });
-      return json({ ok: true, job: r.job, duplicate: r.duplicate });
+      return json({ ok: true, job: r.job, duplicate: r.duplicate, similar: r.similar ?? [], warning: (r.similar ?? []).length ? "A similar job is already open at this property." : null });
     }
 
     if (route === "review") {
@@ -513,10 +696,24 @@ Deno.serve(async (req) => {
       if (body.suburb) patch.suburb = clean(body.suburb, 80);
       if (body.due_mode && ["urgent", "occupied", "vacant"].includes(body.due_mode)) {
         const { stays, cleans } = await staysAndCleans(job.property_id);
-        const due = dueWindow({ mode: body.due_mode, nowMs: Date.now(), propertyId: String(job.property_id ?? ""), stays, cleans });
-        patch.due_mode = body.due_mode; patch.due_start = due.start; patch.due_end = due.end;
+        const nowMs = Date.now();
+        const due = dueWindow({ mode: body.due_mode, nowMs, propertyId: String(job.property_id ?? ""), stays, cleans });
+        const settings = await pilotSettings();
+        const guest = body.guest_approval === true || job.guest_approval;
+        const capped = capAttendanceWindow({
+          start: due.start, end: due.end, mode: body.due_mode, guestApproval: !!guest,
+          nextCheckinMs: nextCheckinMs(nowMs, String(job.property_id ?? ""), stays, cleans),
+          nowMs, shortMinutes: settings.window_short_minutes,
+        });
+        patch.due_mode = body.due_mode; patch.due_start = capped.start; patch.due_end = capped.end;
+        patch.window_short = capped.windowShort; patch.next_checkin_at = capped.nextCheckinAt;
       }
-      if (body.guest_approval === true) { patch.guest_approval = true; patch.guest_approval_by = who.name; patch.guest_approval_at = new Date().toISOString(); }
+      if (body.guest_approval === true) {
+        const note = guestNoteOk(body.guest_approval_note ?? job.guest_approval_note);
+        if (!note.ok) return fail(note.error);
+        patch.guest_approval = true; patch.guest_approval_by = who.name; patch.guest_approval_at = new Date().toISOString();
+        patch.guest_approval_note = note.note;
+      }
       if (body.clear_review === true && job.status === "needs_review" && job.opt_out_kind !== "yes") { patch.review_reason = null; }
       if (body.opt_out_decision === "dispatch" && (job.opt_out_kind === "conditional" || job.opt_out_kind === "unknown")) {
         patch.opt_out_kind = "no"; patch.opt_out_state = "clear"; patch.review_reason = "Staff cleared opt-out after review.";
@@ -560,7 +757,9 @@ Deno.serve(async (req) => {
       const { data: job } = await sb.from("fixcheck_jobs").select("*").eq("id", id).maybeSingle();
       if (!job) return fail("Not found.", 404);
       const plan = matchPlan(String(job.trade ?? ""), String(job.suburb ?? ""), (await contractors()).filter((c: any) => job.test ? c.test : !c.test));
-      return json({ ok: true, ...plan, needsManualPick: plan.needsManualPick });
+      const matches = plan.matches.filter((c) => c.id !== job.missed_by);
+      const tradeMatches = plan.tradeMatches.filter((c) => c.id !== job.missed_by);
+      return json({ ok: true, matches, tradeMatches, needsManualPick: matches.length === 0 });
     }
 
     if (route === "broadcast" || route === "approve-broadcast") {
@@ -570,38 +769,21 @@ Deno.serve(async (req) => {
       if (job.opt_out_kind === "yes" || job.opt_out_state === "opted_out" || job.status === "opted_out") return fail("Owner opted out. Do not dispatch.");
       if (job.opt_out_kind === "conditional" || job.opt_out_kind === "unknown") return fail("Opt-out is conditional or unknown. Review it first.");
       if (job.due_mode === "urgent" && !job.guest_approval) return fail("Urgent jobs need guest approval recorded.");
-      const needApproval = (await setting("broadcast_requires_approval", true)) !== false;
+      const settings = await pilotSettings();
+      const needApproval = settings.broadcast_requires_approval;
       if (route === "broadcast" && needApproval) {
         await sb.from("fixcheck_jobs").update({ status: "broadcast_pending", updated_at: new Date().toISOString() }).eq("id", id);
         await audit(id, who.name, "broadcast_pending", { approval: true });
         return json({ ok: true, pending: true });
       }
-      const pool = (await contractors()).filter((c: any) => job.test ? c.test : !c.test);
-      const plan = matchPlan(String(job.trade ?? ""), String(job.suburb ?? ""), pool);
-      const picked = Array.isArray(body.contractor_ids) ? body.contractor_ids.map(String) : [];
-      let use = plan.matches;
-      if (picked.length) use = pool.filter((c) => picked.includes(c.id));
-      if (!use.length) return json({ ok: false, error: "No area match. Pick tradies manually.", needsManualPick: true, tradeMatches: plan.tradeMatches }, 409);
-      const copy = broadcastCopy({ trade: job.trade, issue_text: job.issue_text, property_name: job.property_name, suburb: job.suburb, due_label: `${job.due_mode} ${job.due_end}`, photos: job.photos });
-      for (const c of use) {
-        await sb.from("fixcheck_offers").upsert({ job_id: id, contractor_id: c.id, status: "offered" }, { onConflict: "job_id,contractor_id" });
-        await queueOutbox({
-          idempotency_key: `broadcast:${id}:${c.id}`,
-          channel: "email", kind: "tradie_broadcast", to_addr: c.email ?? null,
-          subject: copy.subject, body: copy.body, payload: { trade: job.trade, suburb: job.suburb, photos: job.photos, ref: job.ref },
-          job_id: id, test: job.test,
-        });
+      if (route === "approve-broadcast") {
+        const allowed = gate(who, job, settings.broadcast_approver_names, "approve");
+        if (!allowed.ok) return fail(allowed.error, 403);
       }
-      const slack = await setting("slack_channel", null);
-      await queueOutbox({
-        idempotency_key: `broadcast-slack:${id}`,
-        channel: "slack", kind: "slack_broadcast", to_addr: slack ? String(slack) : null,
-        subject: copy.subject, body: copy.body, payload: { channel: slack, undecided: !slack },
-        job_id: id, test: job.test,
-      });
-      await sb.from("fixcheck_jobs").update({ status: "broadcast", updated_at: new Date().toISOString() }).eq("id", id);
-      await audit(id, who.name, "broadcast", { tradies: use.map((c) => c.name), sent: false });
-      return json({ ok: true, offered: use.length, pending: false });
+      const picked = Array.isArray(body.contractor_ids) ? body.contractor_ids.map(String) : [];
+      const offered = await offerJob(job, who.name, picked.length ? picked : null);
+      if (!offered.ok) return json({ ok: false, error: "No area match. Pick tradies manually.", needsManualPick: true, tradeMatches: offered.tradeMatches }, 409);
+      return json({ ok: true, offered: offered.offered, pending: false });
     }
 
     if (route === "intake") return json({ ok: true, created: await intakeHousekeeper(who.name, body.test === true) });
@@ -638,7 +820,8 @@ Deno.serve(async (req) => {
         const r = await openJob({
           source: "staff", source_key: `seed:${s.property}:${s.issue.slice(0, 24)}`, property_name: s.property, property_id: s.property_id,
           issue_text: s.issue, due_mode: s.due, urgent: s.due === "urgent", guest_approval: s.due === "urgent",
-          guest_approval_by: who.name, created_by: who.name, test: true, ownerOverride: s.owner,
+          guest_approval_by: who.name, guest_approval_note: s.due === "urgent" ? "TEST guest, phone, seed" : null,
+          created_by: who.name, test: true, ownerOverride: s.owner,
         });
         made.push({ ref: r.job.ref, status: r.job.status, duplicate: r.duplicate });
       }
@@ -647,18 +830,38 @@ Deno.serve(async (req) => {
     }
 
     if (route === "settings") {
+      const settings = await pilotSettings();
       return json({
         ok: true,
-        broadcast_requires_approval: (await setting("broadcast_requires_approval", true)) !== false,
-        delivery_enabled: (await setting("delivery_enabled", false)) === true,
-        slack_channel: await setting("slack_channel", null),
+        broadcast_requires_approval: settings.broadcast_requires_approval,
+        delivery_enabled: settings.delivery_enabled,
+        slack_channel: settings.slack_channel,
+        unclaimed_alert_urgent_minutes: settings.unclaimed_alert_urgent_minutes,
+        unclaimed_alert_minutes: settings.unclaimed_alert_minutes,
+        window_short_minutes: settings.window_short_minutes,
+        approver_configured: Array.isArray(settings.broadcast_approver_names) && settings.broadcast_approver_names.length > 0,
       });
     }
     if (route === "settings-save") {
+      const settings = await pilotSettings();
+      const allowed = gate(who, null, settings.broadcast_approver_names, "settings");
+      if (!allowed.ok) return fail(allowed.error, 403);
       if (typeof body.broadcast_requires_approval === "boolean") {
         await sb.from("fixcheck_settings").upsert({ key: "broadcast_requires_approval", value: body.broadcast_requires_approval, updated_by: who.name, updated_at: new Date().toISOString() });
       }
-      await audit(null, who.name, "settings", { broadcast_requires_approval: body.broadcast_requires_approval });
+      if (body.unclaimed_alert_urgent_minutes != null) {
+        const n = Math.max(1, Math.min(24 * 60, Number(body.unclaimed_alert_urgent_minutes) || 30));
+        await sb.from("fixcheck_settings").upsert({ key: "unclaimed_alert_urgent_minutes", value: n, updated_by: who.name, updated_at: new Date().toISOString() });
+      }
+      if (body.unclaimed_alert_minutes != null) {
+        const n = Math.max(1, Math.min(7 * 24 * 60, Number(body.unclaimed_alert_minutes) || 240));
+        await sb.from("fixcheck_settings").upsert({ key: "unclaimed_alert_minutes", value: n, updated_by: who.name, updated_at: new Date().toISOString() });
+      }
+      await audit(null, who.name, "settings", {
+        broadcast_requires_approval: body.broadcast_requires_approval,
+        unclaimed_alert_urgent_minutes: body.unclaimed_alert_urgent_minutes,
+        unclaimed_alert_minutes: body.unclaimed_alert_minutes,
+      });
       return json({ ok: true });
     }
     if (route === "audit") {
@@ -672,6 +875,146 @@ Deno.serve(async (req) => {
       return json({ ok: true, path, signedUrl: data.signedUrl });
     }
     if (route === "tick") return json({ ok: true, ...(await runOverdue(who.name)), ...(await runReminders(who.name)) });
+
+    if (route === "edit-job") {
+      const id = String(body.id ?? "");
+      const { data: job } = await sb.from("fixcheck_jobs").select("*").eq("id", id).maybeSingle();
+      if (!job) return fail("Not found.", 404);
+      const settings = await pilotSettings();
+      const allowed = gate(who, job, settings.broadcast_approver_names, "manage");
+      if (!allowed.ok) return fail(allowed.error, 403);
+      const patch: any = { updated_at: new Date().toISOString() };
+      if (body.trade) patch.trade = clean(body.trade, 40);
+      if (body.priority && ["urgent", "high", "normal", "low"].includes(body.priority)) patch.priority = body.priority;
+      if (body.due_end) {
+        const end = parseDeadline(body.due_end);
+        if (!end) return fail("Deadline must be a Sydney date and time.");
+        const { stays, cleans } = await staysAndCleans(job.property_id);
+        const nowMs = Date.now();
+        const capped = capAttendanceWindow({
+          start: job.due_start || new Date(nowMs).toISOString(), end, mode: job.due_mode || "vacant",
+          guestApproval: !!job.guest_approval,
+          nextCheckinMs: nextCheckinMs(nowMs, String(job.property_id ?? ""), stays, cleans),
+          nowMs, shortMinutes: settings.window_short_minutes,
+        });
+        patch.due_end = capped.end; patch.due_start = capped.start;
+        patch.window_short = capped.windowShort; patch.next_checkin_at = capped.nextCheckinAt;
+      }
+      await sb.from("fixcheck_jobs").update(patch).eq("id", id);
+      await audit(id, who.name, "edited", patch);
+      return json({ ok: true, window_short: !!patch.window_short });
+    }
+
+    if (route === "reassign") {
+      const id = String(body.id ?? "");
+      const contractorId = String(body.contractor_id ?? "");
+      const { data: job } = await sb.from("fixcheck_jobs").select("*").eq("id", id).maybeSingle();
+      if (!job) return fail("Not found.", 404);
+      const settings = await pilotSettings();
+      const allowed = gate(who, job, settings.broadcast_approver_names, "manage");
+      if (!allowed.ok) return fail(allowed.error, 403);
+      const { data: co } = await sb.from("fixcheck_contractors").select("*").eq("id", contractorId).maybeSingle();
+      if (!co || !co.active) return fail("Pick an active contractor.");
+      if (!!co.test !== !!job.test) return fail("TEST and real contractors stay separate.");
+      if (job.claimed_by) await notifyTakenBack(job, String(job.claimed_by), "reassigned");
+      await sb.from("fixcheck_claims").update({ released_at: new Date().toISOString() }).eq("job_id", id).is("released_at", null);
+      const { error } = await sb.from("fixcheck_claims").insert({ job_id: id, contractor_id: contractorId });
+      if (error) return fail("Could not keep a single open claim.", 409);
+      await sb.from("fixcheck_offers").upsert({ job_id: id, contractor_id: contractorId, status: "accepted" }, { onConflict: "job_id,contractor_id" });
+      await sb.from("fixcheck_jobs").update({
+        status: "assigned", claimed_by: contractorId, claimed_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+      }).eq("id", id);
+      await audit(id, who.name, "reassigned", { from: job.claimed_by, to: contractorId });
+      return json({ ok: true });
+    }
+
+    if (route === "close") {
+      const id = String(body.id ?? "");
+      const reason = clean(body.reason, 500);
+      if (reason.length < 4) return fail("Add a close reason.");
+      const { data: job } = await sb.from("fixcheck_jobs").select("*").eq("id", id).maybeSingle();
+      if (!job) return fail("Not found.", 404);
+      const settings = await pilotSettings();
+      const allowed = gate(who, job, settings.broadcast_approver_names, "manage");
+      if (!allowed.ok) return fail(allowed.error, 403);
+      if (job.claimed_by) await notifyTakenBack(job, String(job.claimed_by), "closed");
+      await sb.from("fixcheck_claims").update({ released_at: new Date().toISOString() }).eq("job_id", id).is("released_at", null);
+      await sb.from("fixcheck_jobs").update({
+        status: "closed", claimed_by: null, claimed_at: null, closed_reason: reason, closed_by: who.name,
+        closed_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+      }).eq("id", id);
+      await audit(id, who.name, "closed", { reason });
+      return json({ ok: true });
+    }
+
+    if (route === "propose-deadline") {
+      const id = String(body.id ?? "");
+      const { data: job } = await sb.from("fixcheck_jobs").select("*").eq("id", id).maybeSingle();
+      if (!job) return fail("Not found.", 404);
+      if (job.status !== "awaiting_parts") return fail("A revised deadline can be proposed only while the job is awaiting parts.");
+      const end = parseDeadline(body.proposed_due_end);
+      if (!end) return fail("Proposed deadline must be a Sydney date and time.");
+      await sb.from("fixcheck_jobs").update({
+        proposed_due_end: end, proposed_due_by: who.name, proposed_due_note: clean(body.note, 300) || null,
+        updated_at: new Date().toISOString(),
+      }).eq("id", id);
+      await audit(id, who.name, "deadline_proposed", { proposed_due_end: end });
+      return json({ ok: true, applied: false });
+    }
+
+    if (route === "approve-deadline" || route === "reject-deadline") {
+      const id = String(body.id ?? "");
+      const { data: job } = await sb.from("fixcheck_jobs").select("*").eq("id", id).maybeSingle();
+      if (!job) return fail("Not found.", 404);
+      const settings = await pilotSettings();
+      const allowed = gate(who, job, settings.broadcast_approver_names, "approve");
+      if (!allowed.ok) return fail(allowed.error, 403);
+      if (!job.proposed_due_end) return fail("No revised deadline is waiting.");
+      if (route === "reject-deadline") {
+        await sb.from("fixcheck_jobs").update({ proposed_due_end: null, proposed_due_by: null, proposed_due_note: null, updated_at: new Date().toISOString() }).eq("id", id);
+        await audit(id, who.name, "deadline_rejected", { proposed_due_end: job.proposed_due_end });
+        return json({ ok: true, applied: false });
+      }
+      const { stays, cleans } = await staysAndCleans(job.property_id);
+      const nowMs = Date.now();
+      const capped = capAttendanceWindow({
+        start: job.due_start || new Date(nowMs).toISOString(), end: job.proposed_due_end, mode: job.due_mode || "vacant",
+        guestApproval: !!job.guest_approval,
+        nextCheckinMs: nextCheckinMs(nowMs, String(job.property_id ?? ""), stays, cleans),
+        nowMs, shortMinutes: settings.window_short_minutes,
+      });
+      await sb.from("fixcheck_jobs").update({
+        due_end: capped.end, due_start: capped.start, window_short: capped.windowShort, next_checkin_at: capped.nextCheckinAt,
+        proposed_due_end: null, proposed_due_by: null, proposed_due_note: null, updated_at: new Date().toISOString(),
+      }).eq("id", id);
+      await audit(id, who.name, "deadline_approved", { due_end: capped.end, window_short: capped.windowShort });
+      return json({ ok: true, applied: true, due_end: capped.end });
+    }
+
+    if (route === "kpis") {
+      const test = body.test === true;
+      const { data: jobs } = await sb.from("fixcheck_jobs").select("status, created_at, completed_at, due_end, claimed_by, test").eq("test", test);
+      const kpis = buildKpis(jobs ?? [], Date.now());
+      const { data: cos } = await sb.from("fixcheck_contractors").select("id, name, strike_count, test").eq("test", test);
+      const names = new Map((cos ?? []).map((c: any) => [c.id, c]));
+      return json({
+        ok: true, scope: test ? "test" : "real",
+        kpis: {
+          ...kpis,
+          contractors: kpis.contractors.map((c) => ({ ...c, name: names.get(c.id)?.name ?? "Contractor", strikes: names.get(c.id)?.strike_count ?? 0 })),
+        },
+      });
+    }
+
+    if (route === "similar") {
+      const property = clean(body.property, 200);
+      const issue = clean(body.issue, 4000);
+      const test = body.test === true;
+      const { data: open } = await sb.from("fixcheck_jobs").select("id, ref, property_key, property_name, trade, issue_text, status").eq("test", test).in("status", ["needs_review", "broadcast_pending", "broadcast", "assigned", "awaiting_parts", "overdue", "reopened"]);
+      const similar = similarOpenJobs({ property_name: property, property_key: property.toLowerCase().replace(/[^a-z0-9]+/g, ""), trade: body.trade ?? null, issue_text: issue, status: "needs_review" }, open ?? []);
+      return json({ ok: true, similar: similar.map((s: any) => ({ id: s.id, ref: s.ref, status: s.status, trade: s.trade, issue_text: s.issue_text })), warning: similar.length ? "A similar job is already open at this property." : null });
+    }
+
     return fail("Not found.", 404);
   } catch (e: any) {
     const msg = String(e?.message ?? e);

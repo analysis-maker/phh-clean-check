@@ -42,6 +42,8 @@ input,textarea,button{font:inherit} input,textarea{width:100%;padding:10px;borde
       <p class="msg" id="due"></p>
       <label><input type="checkbox" id="parts"> Need parts before I can finish</label>
       <textarea id="partsNote" placeholder="Parts note"></textarea>
+      <label>Proposed new deadline (Sydney)</label>
+      <input id="proposedDue" type="datetime-local">
       <button class="btn" type="button" id="accept">Accept this job</button>
       <button class="btn ghost" type="button" id="pause" hidden>Awaiting parts</button>
       <button class="btn ghost" type="button" id="release" hidden>Release job</button>
@@ -108,7 +110,7 @@ input,textarea,button{font:inherit} input,textarea{width:100%;padding:10px;borde
       .then(load).then(function(){ $("jobMsg").textContent = "Accepted. Confirmation is queued, not sent."; })
       .catch(function(e){ $("jobMsg").className = "msg err"; $("jobMsg").textContent = e.message; });
   };
-  $("pause").onclick = function(){ if(CUR) post("tradie-parts", { id: CUR.id, note: $("partsNote").value }).then(load); };
+  $("pause").onclick = function(){ if(CUR) post("tradie-parts", { id: CUR.id, note: $("partsNote").value, proposed_due_end: $("proposedDue").value || undefined }).then(load); };
   $("release").onclick = function(){ if(CUR) post("tradie-release", { id: CUR.id }).then(function(){ $("job").hidden = true; return load(); }); };
   $("complete").onclick = function(){
     if(!CUR) return;
